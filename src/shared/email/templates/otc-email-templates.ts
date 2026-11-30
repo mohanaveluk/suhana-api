@@ -619,6 +619,8 @@ export const loginOtpEmailTemplate = (params: {
   email:             string;   // member's email address (shown back for clarity)
   expiresInMinutes?: number;   // default 10 (login codes are slightly longer-lived)
   domain:            string;   // for footer support link
+  /** Which Aurora web app the code is for (subject line, copy, footer). Default: Aurora Matrimony. */
+  appName?:          string;
 }): string => {
 
   const {
@@ -626,6 +628,7 @@ export const loginOtpEmailTemplate = (params: {
     email,
     domain,
     expiresInMinutes = 10,
+    appName = 'Aurora Matrimony',
   } = params;
 
   const year        = new Date().getFullYear();
@@ -665,7 +668,7 @@ export const loginOtpEmailTemplate = (params: {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <title>Your sign-in code – Aurora Matrimony</title>
+  <title>Your sign-in code – ${appName}</title>
 </head>
 <body style="margin:0;padding:0;background-color:${C.blush};
              font-family:${C.fontname}">
@@ -713,7 +716,7 @@ export const loginOtpEmailTemplate = (params: {
                     </h1>
                     <p style="margin:0;font-size:14px;color:rgba(255,255,255,0.82);
                               line-height:1.5;">
-                      Use this code to complete your login to Aurora Matrimony
+                      Use this code to complete your login to ${appName}
                     </p>
 
                     <!-- Gold "Secure Login" badge — same style across all templates -->
@@ -748,7 +751,7 @@ export const loginOtpEmailTemplate = (params: {
               <p style="margin:0 0 28px;font-family:Arial,Helvetica,sans-serif;
                         font-size:15px;color:${C.textPrimary};line-height:1.8;">
                 We received a sign-in request for your
-                <strong style="color:${C.maroon};">Aurora Matrimony</strong>
+                <strong style="color:${C.maroon};">${appName}</strong>
                 account associated with
                 <strong>${email}</strong>.
                 Enter the 6-digit code below to complete your login.
@@ -774,7 +777,7 @@ export const loginOtpEmailTemplate = (params: {
 
                     <p style="margin:0;font-family:Arial,Helvetica,sans-serif;
                               font-size:12px;color:${C.textSecondary};line-height:1.5;">
-                      Enter this code on the Aurora Matrimony sign-in page
+                      Enter this code on the ${appName} sign-in page
                     </p>
                   </td>
                 </tr>
@@ -850,7 +853,7 @@ export const loginOtpEmailTemplate = (params: {
                     <p style="margin:0;font-family:Arial,Helvetica,sans-serif;
                               font-size:13px;color:${C.textSecondary};line-height:1.6;">
                       <strong style="color:${C.maroon};">Never share this code.</strong>
-                      The Aurora Matrimony team will <em>never</em> ask for your sign-in
+                      The ${appName} team will <em>never</em> ask for your sign-in
                       code by phone, email, or chat. Keep it confidential.
                     </p>
                   </td>
@@ -870,7 +873,7 @@ export const loginOtpEmailTemplate = (params: {
                         font-size:15px;color:${C.textPrimary};">Warm regards,</p>
               <p style="margin:0 0 2px;font-family:${C.fontname}
                         font-size:16px;font-weight:700;color:${C.maroon};">
-                The Aurora Matrimony Team
+                The ${appName} Team
               </p>
               <p style="margin:0;font-family:Arial,Helvetica,sans-serif;
                         font-size:12px;color:${C.roseGold};">
@@ -888,7 +891,7 @@ export const loginOtpEmailTemplate = (params: {
               <p style="margin:0 0 5px;font-family:Arial,Helvetica,sans-serif;
                         font-size:13px;color:${C.textSecondary};line-height:1.6;">
                 This email was sent by
-                <strong style="color:${C.maroon};">Aurora Matrimony</strong>
+                <strong style="color:${C.maroon};">${appName}</strong>
                 because a sign-in was requested for
                 <strong>${email}</strong>.
                 Questions? Contact our
@@ -898,7 +901,7 @@ export const loginOtpEmailTemplate = (params: {
               </p>
               <p style="margin:0;font-family:Arial,Helvetica,sans-serif;
                         font-size:11px;color:${C.roseGoldLight};">
-                © ${year} Aurora Matrimony. All rights reserved.
+                © ${year} ${appName}. All rights reserved.
               </p>
             </td>
           </tr>

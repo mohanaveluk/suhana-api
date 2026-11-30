@@ -176,21 +176,30 @@ export class AuthController {
   }
 
 
+  // Shared by Aurora Matrimony and Aurora for Providers (one identity, one OTP mechanism).
+  // Per-email limits live in AuthService (OTP_RESEND_MAX / OTP_MAX_ATTEMPTS); the throttles
+  // below add a per-IP limit on top, so one client can't spray many addresses or guesses.
   @Public()
   @Post('login/send-otc')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Request a one-time code to log in with email (passwordless)' })
   @ApiResponse({ status: 200, description: 'If the email is registered, a one-time login code is sent' })
   @ApiResponse({ status: 400, description: Constants.SWAGGER.BAD_REQUEST, type: ApiErrorDto })
+  @ApiResponse({ status: 429, description: 'Too many requests from this address' })
   async sendLoginOtc(@Body() dto: SendLoginOtcDto, @Req() req: ExpRequest) : Promise<ResponseDto<any>> {
     const domain = `${req.get('origin')}`;
-    const result = await this.authService.sendLoginOtc(dto.email, domain);
+    const result = await this.authService.sendLoginOtc(dto.email, domain, dto.app ?? 'matrimony');
     return new ResponseDto(true, result.message, null, null);
   }
 
   @Public()
   @Post('login/validate-otc')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiResponse({ status: 429, description: 'Too many requests from this address' })
   @ApiOperation({ summary: 'Validate the one-time login code and return JWT tokens' })
   @ApiResponse({ status: 200, description: 'Code validated, returns JWT token' })
   @ApiResponse({ status: 400, description: 'Invalid login code', type: ApiErrorDto })

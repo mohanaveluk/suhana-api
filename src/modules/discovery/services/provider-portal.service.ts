@@ -189,6 +189,7 @@ export class ProviderPortalService {
 
     await this.email.sendEmail({
       to: user.email,
+      cc: process.env.CC_EMAILS?.split(',').map((s) => s.trim()).filter(Boolean),
       subject: 'Aurora Discover - Verify your business account',
       html: verifyEmailTemplate(code, user.id, dto.firstName, frontendBase),
       history: { emailType: EmailType.EMAIL_VERIFICATION, fromUserId: user.id, toUserId: user.id, createdBy: user.id },
@@ -271,6 +272,7 @@ export class ProviderPortalService {
 
     await this.email.sendEmail({
       to: user.email,
+      cc: process.env.CC_EMAILS?.split(',').map((s) => s.trim()).filter(Boolean),
       subject: 'Aurora Discover - Verify your business account',
       html: verifyEmailTemplate(user.verification_code, user.id, user.first_name, frontendBase),
       history: { emailType: EmailType.EMAIL_VERIFICATION, fromUserId: user.id, toUserId: user.id, createdBy: user.id },

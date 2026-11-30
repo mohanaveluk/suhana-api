@@ -69,3 +69,30 @@ It never inserts or changes `user` rows.
 - `account-roles.service.spec.ts`: effective roles, idempotent grants, legacy members, and the handoff rules (hash-only, single use, expiry, wrong app).
 - `jwt-auth.guard.provider.spec.ts`: member routes, opt-in routes, `AppRolesGuard`.
 - `provider-portal.service.spec.ts`: account-duplication tests (existing email → 409 with no user created, onboarding reuses the account).
+
+## Sign-in methods (both apps)
+
+Both web apps use the **same** endpoints. There is one OTP mechanism, the `login_otc` table, and no provider-specific copy.
+
+| Method | Endpoints | Notes |
+|---|---|---|
+| Email one-time code (default in Aurora for Providers) | `POST /auth/login/send-otc { email, app? }` → `POST /auth/login/validate-otc { email, code }` | `app: 'providers'` only changes the email branding (subject and copy say "Aurora for Providers") |
+| Password | `POST /auth/login` | unchanged |
+
+**Security rules** (`AuthService` and `shared/otp/otp-policy.ts`):
+
+- Codes are 6 digits from `crypto.randomInt`, stored only as a bcrypt hash, and never logged.
+- They expire after `OTP_TTL_MINUTES_LOGIN` minutes (default 15).
+- A new code invalidates the previous one.
+- A code works once: it is consumed with a conditional `UPDATE … WHERE used = false`.
+- 5 wrong guesses burn the code.
+- At most 3 codes per email per 15 minutes.
+- Send always returns the same generic message, so it never reveals whether an account exists.
+- Only active, verified accounts get a code. This is re-checked when the code is used.
+- Per-IP throttles: send 5 per minute, validate 10 per minute (`ThrottlerGuard`).
+
+**After sign-in:**
+
+- Both methods return the same `generateTokens` response, including `roles`.
+- The web app routes by role. Aurora for Providers: PROVIDER / PROVIDER_STAFF → dashboard; otherwise "You don't have a provider account yet".
+- **Listing approval is never a sign-in condition.** A provider whose listing is a draft or in review still signs in and reaches the dashboard.
