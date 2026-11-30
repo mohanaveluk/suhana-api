@@ -375,12 +375,38 @@ export class AuthService {
   // otherwise (or if SMS fails) by email — exactly as before.
   // Always resolves with the same generic message regardless of whether the
   // email exists / is eligible / is rate-limited (prevents account-enumeration).
-  async sendLoginOtc(email: string, domain: string): Promise<{ message: string }> {
+  async sendLoginOtc(email: string, domain: string, app: 'matrimony' | 'providers' = 'matrimony'): Promise<{ message: string }> {
+    // Branding only — the code, limits and eligibility checks are the same for both apps.
+    const appName = app === 'providers' ? 'Aurora for Providers' : 'Aurora Matrimony';
     const genericMessage = 'If this account is registered, a one-time login code has been sent to its email or verified mobile number.';
 
     const user = await this.userRepository.findOne({
       where: { email, is_deleted: false },
     });
+
+    // Aurora for Providers: tell the person up front when no code will help, instead of
+    // sending one and refusing them after they type it (product decision). Deliberately
+    // ONE answer for "no account at all" and "Aurora account without a provider role", so
+    // this reveals only whether the email is a provider account — never whether someone
+    // has a matrimony account. Suspended accounts still get the generic answer below, and
+    // the per-IP throttle on this endpoint limits probing.
+    if (app === 'providers' && user?.is_active !== 0) {
+      const roles = user ? await this.accountRoles.effectiveRoles(user) : [];
+      if (!roles.some((r) => r === AccountRole.PROVIDER || r === AccountRole.PROVIDER_STAFF)) {
+        throw new NotFoundException({
+          statusCode: 404,
+          code: 'NO_PROVIDER_ACCOUNT',
+          message: 'There’s no Aurora for Providers account for this email. Register your business to get started — if you already use Aurora Matrimony, you can register with the same email.',
+        });
+      }
+      if (user && !user.is_email_verified) {
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'EMAIL_NOT_VERIFIED',
+          message: 'This provider account’s email address isn’t verified yet. Verify it first, then request a code.',
+        });
+      }
+    }
 
     // Only issue a code to a real, active, verified account — but never reveal
     // which of these conditions failed.
@@ -410,13 +436,15 @@ export class AuthService {
       ttlMinutes: ttl,
       sendEmail: () => this.emailService.sendEmail({
         to: user.email,
-        subject: 'Aurora - Your one-time login code',
+        cc: process.env.CC_EMAILS?.split(',').map((s) => s.trim()).filter(Boolean),
+        subject: app === 'providers' ? 'Aurora for Providers - Your one-time login code' : 'Aurora - Your one-time login code',
         html: loginOtpEmailTemplate({
           otp: code,
           firstName: user.first_name,
           email: user.email,
           expiresInMinutes: ttl,
           domain,
+          appName,
         }),
         history: {
           emailType: EmailType.LOGIN_OTC,

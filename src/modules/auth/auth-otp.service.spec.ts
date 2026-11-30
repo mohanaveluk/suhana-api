@@ -2,7 +2,7 @@
 jest.mock('nanoid', () => ({ nanoid: () => 'id', customAlphabet: () => () => 'id' }));
 
 import * as bcrypt from 'bcrypt';
-import { BadRequestException, GoneException } from '@nestjs/common';
+import { BadRequestException, GoneException, NotFoundException } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { OtpDeliveryService } from 'src/shared/otp/otp-delivery.service';
 import { OTP_MAX_ATTEMPTS, OTP_RESEND_MAX } from 'src/shared/otp/otp-policy';
@@ -30,12 +30,14 @@ function setup(user: any, { canDeliver = true, smsResult = { success: true, prov
   const tokenService = { generateTokens: jest.fn().mockResolvedValue({ accessToken: 'jwt' }) };
   const history = { recordLogin: jest.fn() };
   const otpDelivery = new OtpDeliveryService(sms, logger);
+  // Provider-role lookup (only used for app = 'providers'); default: a provider account.
+  const accountRoles = { effectiveRoles: jest.fn().mockResolvedValue(['PROVIDER']), grant: jest.fn(), rolesOf: jest.fn() };
   const n: any = null;
   const svc = new AuthService(
     userRepo as any, n, n, n, n, tokenRepo as any, loginOtcRepo as any,
-    n, n, tokenService as any, n, n, emailService as any, n, history as any, logger, otpDelivery, n,
+    n, n, tokenService as any, n, n, emailService as any, n, history as any, logger, otpDelivery, accountRoles as any,
   );
-  return { svc, userRepo, loginOtcRepo, tokenRepo, emailService, sms };
+  return { svc, userRepo, loginOtcRepo, tokenRepo, emailService, sms, accountRoles };
 }
 
 const verifiedUser = {
@@ -95,6 +97,73 @@ describe('AuthService – login OTC', () => {
     const r = await svc.sendLoginOtc('member@example.com', 'aurora.test');
     expect(r.message).toMatch(/If this account is registered/);
     expect(sms.send).not.toHaveBeenCalled();
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+    expect(loginOtcRepo.save).not.toHaveBeenCalled();
+  });
+
+  // ── Aurora for Providers: check provider access BEFORE sending a code ──
+  it('providers app: no account and member-only account get the SAME "no provider account" answer, no code', async () => {
+    for (const [user, roles] of [[null, []], [emailOnlyUser, ['MEMBER']]] as const) {
+      const { svc, emailService, loginOtcRepo, accountRoles } = setup(user as any);
+      accountRoles.effectiveRoles.mockResolvedValue(roles);
+      const err = await svc.sendLoginOtc('member@example.com', 'providers.test', 'providers').catch((e) => e);
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect(err.getResponse()).toMatchObject({ code: 'NO_PROVIDER_ACCOUNT' });
+      expect(emailService.sendEmail).not.toHaveBeenCalled();
+      expect(loginOtcRepo.save).not.toHaveBeenCalled();
+    }
+  });
+
+  it('providers app: unverified provider is told to verify first, no code', async () => {
+    const { svc, emailService, accountRoles } = setup({ ...emailOnlyUser, is_email_verified: 0 });
+    accountRoles.effectiveRoles.mockResolvedValue(['PROVIDER']);
+    const err = await svc.sendLoginOtc('member@example.com', 'providers.test', 'providers').catch((e) => e);
+    expect(err.getResponse()).toMatchObject({ code: 'EMAIL_NOT_VERIFIED' });
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('providers app: suspended accounts still get only the generic answer (status not revealed)', async () => {
+    const { svc, emailService, accountRoles } = setup({ ...emailOnlyUser, is_active: 0 });
+    accountRoles.effectiveRoles.mockResolvedValue(['PROVIDER']);
+    const r = await svc.sendLoginOtc('member@example.com', 'providers.test', 'providers');
+    expect(r.message).toMatch(/If this account is registered/);
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('member app is unaffected: member-only accounts still get a code, no role check', async () => {
+    const { svc, emailService, accountRoles } = setup(emailOnlyUser);
+    await svc.sendLoginOtc('member@example.com', 'aurora.test');
+    expect(accountRoles.effectiveRoles).not.toHaveBeenCalled();
+    expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  // ── Aurora for Providers reuses this exact mechanism (one identity, one OTP store) ──
+  it('providers app: same code/limits/storage, only the email branding differs', async () => {
+    const { svc, emailService, loginOtcRepo } = setup(emailOnlyUser);
+    const r = await svc.sendLoginOtc('member@example.com', 'providers.test', 'providers');
+    expect(r.message).toMatch(/If this account is registered/); // same generic response
+    const mail = emailService.sendEmail.mock.calls[0][0];
+    expect(mail.subject).toBe('Aurora for Providers - Your one-time login code');
+    expect(mail.html).toContain('Aurora for Providers');
+    expect(mail.html).not.toContain('Aurora Matrimony');
+    // Same login_otc table, hashed code, previous codes invalidated.
+    expect(loginOtcRepo.save.mock.calls[0][0].codeHash.startsWith('$2')).toBe(true);
+    expect(loginOtcRepo.update).toHaveBeenCalledWith({ email: 'member@example.com', used: false }, { expiresAt: expect.any(Date) });
+  });
+
+  it('member app keeps its existing email unchanged (default)', async () => {
+    const { svc, emailService } = setup(emailOnlyUser);
+    await svc.sendLoginOtc('member@example.com', 'aurora.test');
+    const mail = emailService.sendEmail.mock.calls[0][0];
+    expect(mail.subject).toBe('Aurora - Your one-time login code');
+    expect(mail.html).toContain('Aurora Matrimony');
+    expect(mail.html).not.toContain('Aurora for Providers');
+  });
+
+  it('suspended (inactive) accounts get the generic response and no code — for either app', async () => {
+    const { svc, emailService, loginOtcRepo } = setup({ ...emailOnlyUser, is_active: 0 });
+    const r = await svc.sendLoginOtc('member@example.com', 'providers.test', 'providers');
+    expect(r.message).toMatch(/If this account is registered/);
     expect(emailService.sendEmail).not.toHaveBeenCalled();
     expect(loginOtcRepo.save).not.toHaveBeenCalled();
   });

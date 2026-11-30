@@ -57,8 +57,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       stack ?? 'ExceptionFilter',
     );
 
+    // Optional machine-readable error code (e.g. ACCOUNT_EXISTS, NO_PROVIDER_ACCOUNT,
+    // MEMBER_ROLE_REQUIRED) so the web apps can show the right next step. Only a short
+    // UPPER_SNAKE string is passed through; responses without one are unchanged.
+    const code = typeof message === 'object' && message !== null && typeof (message as any).code === 'string'
+      && /^[A-Z][A-Z0-9_]{1,63}$/.test((message as any).code)
+      ? (message as any).code
+      : undefined;
+
     response.status(httpStatus).json({
       statusCode: httpStatus,
+      ...(code ? { code } : {}),
       message: typeof message === 'object' && message !== null && 'message' in message
         ? (Array.isArray((message as any).message)
           ? (message as any).message[0]
