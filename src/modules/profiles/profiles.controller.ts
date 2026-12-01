@@ -7,7 +7,9 @@ import {
   FileTypeValidator,
   MaxFileSizeValidator,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
+import { AccountRole, hasAnyRole } from 'src/modules/account-roles/account-role.enum';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { ProfilesService } from './profiles.service';
@@ -17,7 +19,7 @@ import {
   SetVoiceIntroductionDto, VoiceIntroductionResponseDto,
 } from './dto/voice-introduction.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
-import { OptionalJwtAuthGuard } from 'src/common/guards/optional-jwt-auth.guard';
+import { OptionalJwtAuthGuard, OptionalJwtRejectInvalidGuard } from 'src/common/guards/optional-jwt-auth.guard';
 import { ProfileVisitsService } from '../profile-visits/profile-visits.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
@@ -32,10 +34,22 @@ export class ProfilesController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Search and list profiles with filters' })
+  // An expired token must get a 401 (so the client refreshes), not a silent guest view.
+  @UseGuards(OptionalJwtRejectInvalidGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Search and list profiles with filters',
+    description:
+      'Public. Guests get one capped page with a reduced user projection; a valid Bearer token ' +
+      'unlocks paging and personality types; admins may also filter by `status`. The legacy ' +
+      '`isAuthenticated` query flag is ignored.',
+  })
   @ApiResponse({ status: 200, description: 'Paginated profile results' })
-  findAll(@Query() search: SearchProfilesDto) {
-    return this.profilesService.findAll(search);
+  findAll(@Request() req: any, @Query() search: SearchProfilesDto) {
+    return this.profilesService.findAll(search, {
+      id: req.user?.id,
+      isAdmin: hasAnyRole(req.user?.roles, [AccountRole.ADMIN, AccountRole.SUPER_ADMIN]),
+    });
   }
 
   @Get('me')
@@ -46,16 +60,34 @@ export class ProfilesController {
     return this.profilesService.findByUserId(req.user.id);
   }
 
+  // Both email lookups were public, so anyone could fetch any member's profile, email and
+  // temp_guid by email address. Now: the signed-in owner of that email, or an admin.
+  // The web registration flow calls `newemail` right after auto-login, so it still works.
   @Get('email/:id')
-  @ApiOperation({ summary: 'Get current user profile' })
-  getMyProfileByEmail(@Param('id') id: string) {
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Get own profile by email (owner or admin)' })
+  getMyProfileByEmail(@Request() req: any, @Param('id') id: string) {
+    this.assertOwnEmailOrAdmin(req, id);
     return this.profilesService.findByEmailId(id);
   }
 
   @Get('newemail/:id')
-  @ApiOperation({ summary: 'Get current user profile' })
-  findNewUserByEmailId(@Param('id') id: string) {
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Get own (possibly unverified) profile by email (owner or admin)' })
+  findNewUserByEmailId(@Request() req: any, @Param('id') id: string) {
+    this.assertOwnEmailOrAdmin(req, id);
     return this.profilesService.findNewUserByEmailId(id);
+  }
+
+  private assertOwnEmailOrAdmin(req: any, email: string): void {
+    const own = String(req.user?.email ?? '').trim().toLowerCase();
+    const asked = String(email ?? '').trim().toLowerCase();
+    const isAdmin = hasAnyRole(req.user?.roles, [AccountRole.ADMIN, AccountRole.SUPER_ADMIN]);
+    if (!isAdmin && (!own || own !== asked)) {
+      throw new ForbiddenException('You can only look up your own profile.');
+    }
   }
 
   @Get('admx/:id')

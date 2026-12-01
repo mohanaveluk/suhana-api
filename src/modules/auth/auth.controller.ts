@@ -31,6 +31,8 @@ import { JoinAsMemberDto } from './dto/join-as-member.dto';
 import { CreateHandoffDto, ExchangeHandoffDto } from './dto/handoff.dto';
 import { Public } from 'src/common/decorators/public.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/common/guards/roles.guard';
+import { Roles } from 'src/common/decorators/roles.decorator';
 import { UpdateProfileDto } from '../user/dto/update-profile.dto';
 import { VerifyEmailDto } from '../user/dto/verify-email.dto';
 import { UserResponseDto } from '../user/dto/user-response.dto';
@@ -120,7 +122,11 @@ export class AuthController {
   }
 
 
+  // Admin-only. Was unguarded and returned every member's email + mobile to anyone.
   @Get()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get all users' })
   @ApiResponse({ status: 200, description: 'List of all users' })
   async getAllUsers(): Promise<ResponseDto<UserResponseDto[]>> {
@@ -215,6 +221,8 @@ export class AuthController {
 
 
   @Post('mobile/login')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Login with mobile number' })
   @ApiResponse({ status: 200, description: 'OTC sent successfully' })
   @ApiResponse({ status: 400, description: 'Bad request - mobile number not registered' })
@@ -223,6 +231,8 @@ export class AuthController {
   }
 
   @Post('mobile/validate')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Validate OTC and login' })
   @ApiResponse({ status: 200, description: 'OTC validated successfully, returns JWT token' })
   @ApiResponse({ status: 400, description: 'Bad request - invalid or expired OTC' })
@@ -240,6 +250,8 @@ export class AuthController {
 
 
   @Post('resendotc')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Send OTC to mobile number' })
   @ApiResponse({ status: 200, description: 'OTC sent successfully' })
   @ApiResponse({ status: 401, description: 'Unauthorized - invalid token' })
@@ -430,7 +442,11 @@ export class AuthController {
   }
 
 
+  // The four admin endpoints below were unguarded; they read or change any member's account.
   @Get("roles")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get all roles' })
   @ApiResponse({ 
     status: 200, 
@@ -451,6 +467,9 @@ export class AuthController {
 
   
   @Get("users")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get all users' })
   @ApiResponse({ 
     status: 200, 
@@ -470,6 +489,9 @@ export class AuthController {
   }
 
   @Put(':uguid')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Update user details' })
   @ApiResponse({ 
     status: 200, 
@@ -496,6 +518,9 @@ export class AuthController {
   }
 
   @Patch(':uguid/status')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Toggle user active status' })
   @ApiResponse({ 
     status: 200, 

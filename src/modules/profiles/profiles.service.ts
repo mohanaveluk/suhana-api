@@ -20,6 +20,7 @@ import { VoiceUploadService } from '../media/voice-upload.service';
 import { DateService } from 'src/shared/services/date.service';
 import { shareProfileEmailTemplate, ShareProfileParams } from 'src/shared/email/templates/share-profile.email.template';
 import { PersonalityService } from '../personality/personality.service';
+import { MASKED_MOBILE, toSafeUser, UserAudience } from 'src/shared/utils/safe-user.util';
 import { shareMediaProfileEmailTemplateV2, shareProfileEmailTemplateV2, ShareProfileV2Params } from 'src/shared/email/templates/share-profilev2.email.template';
 
 
@@ -81,9 +82,25 @@ export class ProfilesService {
     };
   }
 
-  async findAll(search: SearchProfilesDto) {
-    const page = search.page || 1;
-    const limit = search.limit || 20;
+  /** Page-size caps, enforced here because the client-sent `limit` can't be trusted. */
+  static readonly GUEST_RESULT_LIMIT = 20;
+  static readonly MEMBER_MAX_LIMIT = 50;
+  // SearchProfilesDto already rejects limit > 50 with a 400; kept equal so the two can't drift silently.
+  static readonly ADMIN_MAX_LIMIT = 50;
+
+  /**
+   * `viewer` comes from the verified token (OptionalJwtAuthGuard), never from the query.
+   * The `isAuthenticated` query flag the web client still sends is ignored.
+   */
+  async findAll(search: SearchProfilesDto, viewer: { id?: string; isAdmin?: boolean } = {}) {
+    const isAuthenticated = !!viewer.id;
+    const isAdmin = isAuthenticated && !!viewer.isAdmin;
+    const maxLimit = isAdmin
+      ? ProfilesService.ADMIN_MAX_LIMIT
+      : isAuthenticated ? ProfilesService.MEMBER_MAX_LIMIT : ProfilesService.GUEST_RESULT_LIMIT;
+    // Guests only ever see the first page, mirroring the web's guest result cap.
+    const page = isAuthenticated ? Math.max(1, Math.floor(Number(search.page) || 1)) : 1;
+    const limit = Math.min(Math.max(1, Math.floor(Number(search.limit) || 20)), maxLimit);
     const skip = (page - 1) * limit;
 
     const qb = this.profileRepo.createQueryBuilder('p')
@@ -92,7 +109,8 @@ export class ProfilesService {
     //.where('p.status = :status', { status: 'active' });
 
     // Status filter
-    const queryStatus = search.status?.trim() || 'active';
+    // Only admins may list non-active (inactive, hidden, unsearchable) profiles.
+    const queryStatus = isAdmin ? (search.status?.trim() || 'active') : 'active';
 
     if (queryStatus === 'all') {
       qb.where('1 = 1');
@@ -140,9 +158,8 @@ export class ProfilesService {
       }
     });    
 
-    const isAuthenticated = search.isAuthenticated === 'true';
     const profiles = isAuthenticated
-      ? await this.withPersonalityTypes(data, data.map((p) => this.toProfileResponse(p)))
+      ? await this.withPersonalityTypes(data, data.map((p) => this.toProfileResponse(p, isAdmin ? 'admin' : 'public')))
       : data.map((p) => this.toUAProfileResponse(p));
 
     return {
@@ -150,7 +167,7 @@ export class ProfilesService {
       total,
       page,
       limit,
-      totalPages: Math.ceil(total / limit),
+      totalPages: isAuthenticated ? Math.ceil(total / limit) : Math.min(1, Math.ceil(total / limit)),
     };
   }
 
@@ -185,7 +202,8 @@ export class ProfilesService {
     if (!profile) throw new NotFoundException('Profile not found');
 
     if (profile?.photos?.length) {
-      profile.photos = profile.photos.filter(photo => photo.isActive = 1);
+      // Was `photo.isActive = 1` (assignment), which kept deleted photos and marked them active.
+      profile.photos = profile.photos.filter(photo => photo.isActive === 1);
       profile.photos.sort(
         (a, b) => Number(b.isPrimary) - Number(a.isPrimary)
       );
@@ -200,7 +218,7 @@ export class ProfilesService {
     });
     if (!profile) throw new NotFoundException('Profile not found');
     if (profile?.photos?.length) {
-      profile.photos = profile.photos.filter(photo => photo.isActive = 1);
+      profile.photos = profile.photos.filter(photo => photo.isActive === 1);
       profile.photos.sort(
         (a, b) => Number(b.isPrimary) - Number(a.isPrimary)
       );
@@ -433,7 +451,7 @@ export class ProfilesService {
         this.logger.debug('Email has been sent');
       }
 
-      return this.toProfileResponse(saved);
+      return this.toProfileResponse(saved, 'owner');
       
     } catch (err) {
       this.logger.debug(err as string);
@@ -888,13 +906,19 @@ async shareProfileByGuest(userId: string, dto: ShareProfileDto, domain: string):
     };
   }
 
-  private toProfileResponse(profile: Profile) {
+  /**
+   * `owner` keeps the previous shape (full user row, mobile/password masked) for the
+   * member's own profile-update response; everyone else gets `toSafeUser`, which drops
+   * email, verification code, temp_guid and other account secrets.
+   */
+  private toProfileResponse(profile: Profile, audience: UserAudience | 'owner' = 'public') {
+    let user: unknown = profile?.user;
     if (profile?.user) {
-      profile.user.mobile = '**********';
-      profile.user.password = '**********';
+      // 'owner' and 'admin' both keep email/temp_guid/role; only the secrets are dropped.
+      user = toSafeUser(profile.user, audience === 'owner' ? 'admin' : audience);
     }
     return {
-      user: profile.user,
+      user,
       userId: profile.id,
       firstName: profile.firstName,
       lastName: profile.lastName,
@@ -964,18 +988,13 @@ async shareProfileByGuest(userId: string, dto: ShareProfileDto, domain: string):
 
 //response for unauthenticated users, hide sensitive information like email, mobile, password  
 private toUAProfileResponse(profile: Profile) {
-    if (profile?.user) {
-      profile.user.mobile = '**********';
-      profile.user.password = '**********';
-      profile.user.email = this.mask(profile.user.email);
-    }
+    // Email (even masked) and temp_guid are no longer sent to guests; temp_guid authorises PATCH /profiles/new.
     return {
       user: {
         id: profile.user.id,
         first_name: profile.user.first_name,
         last_name: profile.user.last_name,
-        email: profile.user.email,
-        mobile: profile.user.mobile,
+        mobile: MASKED_MOBILE,
         gender: profile.user.gender,
         membership: profile.user.membership,
         is_email_verified: profile.user.is_email_verified,
@@ -983,7 +1002,6 @@ private toUAProfileResponse(profile: Profile) {
         is_verified: profile.user.is_verified,
         profile_image: profile.user.profile_image,
         last_active: profile.user.last_active,
-        temp_guid: profile.user.temp_guid,
       },
       userId: profile.id,
       firstName: profile.firstName,

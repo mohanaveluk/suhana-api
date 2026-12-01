@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { toSafeUser } from 'src/shared/utils/safe-user.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -1400,7 +1401,8 @@ export class MatchesService {
   ) {
     const profile = match.matchedUser?.profile;
     return {
-      user: match.matchedUser,
+      // Another member's account: strip email, verification code, temp_guid and other secrets.
+      user: toSafeUser(match.matchedUser),
       id: match.id,
       matchPercentage: match.matchPercentage,
       compatibilityBreakdown: match.compatibilityBreakdown,

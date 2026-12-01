@@ -1,4 +1,5 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { toSafeUser } from 'src/shared/utils/safe-user.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -430,14 +431,10 @@ export class AiSearchService {
   private toResultDto(ranked: RankedProfile): SearchProfileResultDto {
     const p = ranked.profile;
     const primary = p.photos?.find((ph) => ph.isPrimary) ?? p.photos?.[0];
-    if (p.user) {
-      p.user.mobile = '**********';
-      p.user.password = '**********';
-    }
-
     return {
       userId: p.user?.id ?? null,
-      user: p.user ?? null,
+      // Was the raw User entity (email, verification code, temp_guid…); results go to guests too.
+      user: p.user ? toSafeUser(p.user) : null,
       profileId: p.id,
       profileCode: p.profileCode ?? null,
       firstName: p.firstName ?? 'Member',
