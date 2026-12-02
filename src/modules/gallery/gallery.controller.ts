@@ -24,7 +24,14 @@ import {
 } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 
-import { GalleryService } from './gallery.service';
+import { GalleryService, GalleryActor } from './gallery.service';
+import { AccountRole, hasAnyRole } from 'src/modules/account-roles/account-role.enum';
+
+/** The signed-in member, and whether they're an admin (admins may manage any gallery). */
+const actorOf = (req: any): GalleryActor => ({
+  userId: req.user?.id,
+  isAdmin: hasAnyRole(req.user?.roles, [AccountRole.ADMIN, AccountRole.SUPER_ADMIN]),
+});
 import { UploadGalleryBodyDto } from './dto/create-gallery.dto';
 import {
   GalleryResponseDto,
@@ -78,7 +85,7 @@ export class GalleryController {
     file: Express.Multer.File,
   ): Promise<GalleryResponseDto> {
     //return this.galleryService.uploadGalleryImage(profileId, file, req.user.id);
-    return this.galleryService.uploadGalleryVariantImage(profileId, file, req.user.id);
+    return this.galleryService.uploadGalleryVariantImage(profileId, file, actorOf(req));
   }
 
   // ── GET /gallery/profile/:profileId ───────────────────────────────────────
@@ -169,7 +176,8 @@ export class GalleryController {
   @ApiResponse({ status: 404, description: 'Gallery image not found' })
   deleteGalleryImage(
     @Param('id', ParseUUIDPipe) id: string,
+    @Request() req: any,
   ): Promise<GalleryDeleteResponseDto> {
-    return this.galleryService.deleteGalleryImage(id);
+    return this.galleryService.deleteGalleryImage(id, actorOf(req));
   }
 }

@@ -144,7 +144,6 @@ export class InterestsService {
     this.logger.debug('Sending email...');
     await this.emailService.sendEmail({
       to: recipient.email,
-      cc: "gcpstudy0@gmail.com",
       subject: `${sender.first_name} is interested in your profile – Aurora Matrimony`,
       html: interestRequestEmailTemplate({
         recipientFirstName: recipient.first_name,
