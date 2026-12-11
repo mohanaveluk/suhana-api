@@ -46,7 +46,8 @@ export class EmailHistoryRepository {
     return this.repo.find({
       where: { toUserId: userId },
       order: { sentAt: 'DESC' },
-      select: ['id', 'guid', 'subject', 'emailType', 'sentAt', 'readAt', 'openedAt'],
+      // createdAt: when the notification happened, also for a send that failed (sentAt null).
+      select: ['id', 'guid', 'subject', 'emailType', 'sentAt', 'readAt', 'openedAt', 'createdAt'],
     });
   }
 

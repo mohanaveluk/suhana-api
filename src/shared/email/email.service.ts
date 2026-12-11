@@ -70,7 +70,8 @@ export class EmailService {
           html,
           status:     success ? 'SENT' : 'FAILED',
           createdBy:  history.createdBy,
-          providerMessageId: info.messageId,
+          // info is null when the send failed; the record is still kept (status FAILED).
+          providerMessageId: info?.messageId,
           metadata: {
             ...history.metadata,
             accepted: info?.accepted,
