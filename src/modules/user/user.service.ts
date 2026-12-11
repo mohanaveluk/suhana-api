@@ -11,6 +11,24 @@ import { RoleEntity } from './entity/roles.entity';
 import { Membership } from './enums/profile-status.enum';
 import { EncryptionService } from 'src/shared/services/encryption.service';
 
+/** Fields that must never leave the API, even in admin responses. */
+const SECRET_USER_FIELDS = [
+  'password',
+  'verification_code',
+  'verification_code_expiry',
+  'temp_guid',
+  'password_history',
+  'refresh_tokens',
+  'login_history',
+] as const;
+
+/** A copy of the user without password hashes, verification codes or session history. */
+export function withoutSecrets<T extends object>(user: T): Omit<T, (typeof SECRET_USER_FIELDS)[number]> {
+  const copy = { ...user } as Record<string, unknown>;
+  for (const field of SECRET_USER_FIELDS) delete copy[field];
+  return copy as Omit<T, (typeof SECRET_USER_FIELDS)[number]>;
+}
+
 @Injectable()
 export class UserService {
     constructor(
@@ -42,10 +60,15 @@ export class UserService {
     }
 
     async findAll() {
-    return this.userRepo.find({ relations: ['profile', 'profile.photos'] });
+    const users = await this.userRepo.find({ relations: ['profile', 'profile.photos'] });
+    return users.map((u) => withoutSecrets(u));
   }
 
   async findById(id: string) {
+    return withoutSecrets(await this.loadUser(id));
+  }
+
+  private async loadUser(id: string) {
     const user = await this.userRepo.findOne({
       where: { id },
       relations: ['profile', 'profile.photos'],
@@ -60,7 +83,7 @@ export class UserService {
       relations: ['profile', 'profile.photos'],
     });
     if (!user) throw new NotFoundException('User not found');
-    return user;
+    return withoutSecrets(user);
   }
 
   //fetch user role by user id
@@ -76,17 +99,17 @@ export class UserService {
   }
 
   async updateMembership(id: string, membership: string) {
-    const user = await this.findById(id);
+    const user = await this.loadUser(id);
     user.membership = membership;
-    return this.userRepo.save(user);
+    return withoutSecrets(await this.userRepo.save(user));
   }
 
   async updateRole(id: string, role: string) {
-    const user = await this.findById(id);
+    const user = await this.loadUser(id);
     const roleEntity = await this.rolsepository.findOne({ where: { name: role } });
     if (!roleEntity) throw new NotFoundException('Role not found');
     user.role_id = roleEntity.id;
-    return this.userRepo.save(user);
+    return withoutSecrets(await this.userRepo.save(user));
   }
 
   async deleteUser(id: string) {
