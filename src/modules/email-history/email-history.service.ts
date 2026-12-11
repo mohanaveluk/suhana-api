@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { EmailHistoryRepository } from './email-history.repository';
 import { EmailHistory, EmailStatus } from './entity/email-history.entity';
@@ -54,9 +54,16 @@ export class EmailHistoryService {
     return record;
   }
 
-  async findByGuid(guid: string): Promise<EmailHistory> {
+  /**
+   * One email, only for its recipient (or an admin). Anyone else gets the same 404 as a
+   * missing email, so a GUID can't be probed. These emails include login codes and
+   * password-reset links.
+   */
+  async findByGuid(guid: string, viewerId: string, isAdmin = false): Promise<EmailHistory> {
     const record = await this.emailHistoryRepo.findByGuid(guid);
-    if (!record) throw new NotFoundException(`Email history ${guid} not found`);
+    if (!record || (!isAdmin && record.toUserId !== viewerId)) {
+      throw new NotFoundException(`Email history ${guid} not found`);
+    }
     return record;
   }
 
@@ -72,12 +79,16 @@ export class EmailHistoryService {
     return this.emailHistoryRepo.findNotifications(userId);
   }
 
-  async getConversation(user1Id: string, user2Id: string): Promise<EmailHistory[]> {
+  /** Emails between two members, only for one of them (or an admin). */
+  async getConversation(user1Id: string, user2Id: string, viewerId: string, isAdmin = false): Promise<EmailHistory[]> {
+    if (!isAdmin && viewerId !== user1Id && viewerId !== user2Id) {
+      throw new ForbiddenException('You can only see your own emails');
+    }
     return this.emailHistoryRepo.findConversation(user1Id, user2Id);
   }
 
-  async markAsRead(id: number): Promise<{ message: string }> {
-    await this.findById(id); // ensures record exists
+  async markAsRead(id: number, viewerId: string): Promise<{ message: string }> {
+    await this.findOwn(id, viewerId);
     await this.emailHistoryRepo.markAsRead(id);
     return { message: 'Marked as read' };
   }
@@ -87,9 +98,16 @@ export class EmailHistoryService {
     return { message: 'Marked as all read' };
   }  
 
-  async markAsOpened(id: number): Promise<{ message: string }> {
-    await this.findById(id);
+  async markAsOpened(id: number, viewerId: string): Promise<{ message: string }> {
+    await this.findOwn(id, viewerId);
     await this.emailHistoryRepo.markAsOpened(id);
     return { message: 'Marked as opened' };
+  }
+
+  /** The recipient's own email, or the same 404 as a missing one. */
+  private async findOwn(id: number, viewerId: string): Promise<EmailHistory> {
+    const record = await this.emailHistoryRepo.findById(id);
+    if (!record || record.toUserId !== viewerId) throw new NotFoundException(`Email history #${id} not found`);
+    return record;
   }
 }
