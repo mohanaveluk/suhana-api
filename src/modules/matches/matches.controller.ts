@@ -46,8 +46,8 @@ export class MatchesController {
   @Get(':id')
   @ApiOperation({ summary: 'Get match by ID' })
   @ApiResponse({ status: 200, description: 'Match details' })
-  getMatchById(@Param('id') id: string) {
-    return this.matchesService.getMatchById(id);
+  getMatchById(@Request() req: any, @Param('id') id: string) {
+    return this.matchesService.getMatchById(id, req.user.id);
   }
 
   @Patch(':id/status')
@@ -55,6 +55,6 @@ export class MatchesController {
   @ApiResponse({ status: 200, description: 'Status updated' })
   updateStatus(@Param('id') id: string, @Body() dto: UpdateMatchStatusDto, @Request() req: any) {
     const domain = `${req.get('origin')}`; 
-    return this.matchesService.updateStatus(id, dto.status, domain);
+    return this.matchesService.updateStatus(id, dto.status, domain, req.user.id);
   }
 }

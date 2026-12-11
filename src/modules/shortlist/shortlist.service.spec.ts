@@ -114,9 +114,21 @@ describe('ShortlistService — responses never carry account secrets or contact 
     async (method) => {
       const { service, matchRepo } = setup();
       matchRepo.findOne.mockResolvedValue(matchRow());
-      const row: any = await service[method]('m1');
+      const row: any = await service[method]('m1', 'me');
+      expect(matchRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'm1', userId: 'me' } }));
       expectSafe(row.matchedUser);
       expectSafe(row.user);
+    },
+  );
+
+  it.each(['shortlist', 'expressInterest', 'connect', 'skip', 'reconsider', 'resetToSuggested'] as const)(
+    'status change %s on another member’s match is a 404 and changes nothing',
+    async (method) => {
+      const { service, matchRepo } = setup();
+      matchRepo.findOne.mockResolvedValue(null); // no row with this id owned by the caller
+      await expect(service[method]('m1', 'intruder')).rejects.toBeInstanceOf(NotFoundException);
+      expect(matchRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'm1', userId: 'intruder' } }));
+      expect(matchRepo.save).not.toHaveBeenCalled();
     },
   );
 });

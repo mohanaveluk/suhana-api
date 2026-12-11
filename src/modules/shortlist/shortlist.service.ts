@@ -65,28 +65,28 @@ export class ShortlistService {
     return toShortlistResponse(await this.matchRepo.save(match));
   }
 
-  async shortlist(matchId: string) {
-    return this.updateMatchStatus(matchId, 'shortlisted');
+  async shortlist(matchId: string, userId: string) {
+    return this.updateMatchStatus(matchId, userId, 'shortlisted');
   }
 
-  async expressInterest(matchId: string) {
-    return this.updateMatchStatus(matchId, 'interested');
+  async expressInterest(matchId: string, userId: string) {
+    return this.updateMatchStatus(matchId, userId, 'interested');
   }
 
-  async connect(matchId: string) {
-    return this.updateMatchStatus(matchId, 'connected');
+  async connect(matchId: string, userId: string) {
+    return this.updateMatchStatus(matchId, userId, 'connected');
   }
 
-  async skip(matchId: string) {
-    return this.updateMatchStatus(matchId, 'skipped');
+  async skip(matchId: string, userId: string) {
+    return this.updateMatchStatus(matchId, userId, 'skipped');
   }
 
-  async reconsider(matchId: string) {
-    return this.updateMatchStatus(matchId, 'reconsidered');
+  async reconsider(matchId: string, userId: string) {
+    return this.updateMatchStatus(matchId, userId, 'reconsidered');
   }
 
-  async resetToSuggested(matchId: string) {
-    return this.updateMatchStatus(matchId, 'suggested');
+  async resetToSuggested(matchId: string, userId: string) {
+    return this.updateMatchStatus(matchId, userId, 'suggested');
   }
 
   private async listByStatus(userId: string, status: string) {
@@ -98,9 +98,10 @@ export class ShortlistService {
     return rows.map((row) => toShortlistResponse(row));
   }
 
-  private async updateMatchStatus(matchId: string, status: string) {
+  /** Only the member who owns the match row may change it; anyone else gets the same 404 as an unknown id. */
+  private async updateMatchStatus(matchId: string, userId: string, status: string) {
     const match = await this.matchRepo.findOne({
-      where: { id: matchId },
+      where: { id: matchId, userId },
       relations: ['matchedUser', 'matchedUser.profile', 'matchedUser.profile.photos'],
     });
     if (!match) throw new NotFoundException('Match not found');

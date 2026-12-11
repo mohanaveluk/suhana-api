@@ -867,9 +867,10 @@ export class MatchesService {
     }
   }
 
-  async getMatchById(id: string) {
+  /** The caller's own match only; another member's match id gets the same 404 as an unknown one. */
+  async getMatchById(id: string, userId: string) {
     const match = await this.matchRepo.findOne({
-      where: { id },
+      where: { id, userId },
       relations: [
         'matchedUser',
         'matchedUser.profile',
@@ -880,8 +881,12 @@ export class MatchesService {
     return this.formatMatch(match);
   }
 
-  async updateStatus(id: string, status: string, domain: string) {
-    const match = await this.matchRepo.findOne({ where: { id } });
+  /**
+   * Only the member who owns the match may change it. Without this check, anyone holding another
+   * member's match id could change it and, below, send an interest (and email) in that member's name.
+   */
+  async updateStatus(id: string, status: string, domain: string, userId: string) {
+    const match = await this.matchRepo.findOne({ where: { id, userId } });
     if (!match) throw new NotFoundException('Match not found');
 
     match.status = status;
@@ -916,7 +921,8 @@ export class MatchesService {
       );
     }
 
-    return response;
+    // `Match` loads both users eagerly; never return their account rows as stored.
+    return { ...response, user: toSafeUser(response.user), matchedUser: toSafeUser(response.matchedUser) };
   }
 
   private computeCompatibility(userProfile: Profile, candidate: Profile) {
