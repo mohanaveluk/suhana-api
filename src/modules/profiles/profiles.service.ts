@@ -21,6 +21,7 @@ import { DateService } from 'src/shared/services/date.service';
 import { shareProfileEmailTemplate, ShareProfileParams } from 'src/shared/email/templates/share-profile.email.template';
 import { PersonalityService } from '../personality/personality.service';
 import { MASKED_MOBILE, toSafeUser, UserAudience } from 'src/shared/utils/safe-user.util';
+import { isBlockedBetween, notBlockedWithViewerSql } from 'src/shared/utils/member-blocks.util';
 import { shareMediaProfileEmailTemplateV2, shareProfileEmailTemplateV2, ShareProfileV2Params } from 'src/shared/email/templates/share-profilev2.email.template';
 
 
@@ -121,6 +122,11 @@ export class ProfilesService {
         //.andWhere('photos.isActive = :isActive', { isActive: 1 });
     }      
 
+    // Members either side has blocked never appear in each other's results.
+    if (viewer.id && !isAdmin) {
+      qb.andWhere(notBlockedWithViewerSql('u.id'), { blockViewerId: viewer.id });
+    }
+
     if (search.gender) qb.andWhere('p.gender = :gender', { gender: search.gender });
     if (search.religion) {
       const religions = search.religion.split(',').map((r) => r.trim()).filter(Boolean);
@@ -194,12 +200,21 @@ export class ProfilesService {
     return responses.map((r, i) => ({ ...r, personalityType: types.get(source[i].id) ?? null }));
   }
 
-  async findById(id: string) {
+  private async assertNotBlocked(profile: Profile, viewerId?: string): Promise<void> {
+    const accountId = profile.user?.id;
+    if (viewerId && accountId && (await isBlockedBetween(this.profileRepo.manager, viewerId, accountId))) {
+      throw new NotFoundException('Profile not found');
+    }
+  }
+
+  /** [viewerId]: the signed-in caller, if any. Members either side has blocked get the same 404 as an unknown id. */
+  async findById(id: string, viewerId?: string) {
     const profile = await this.profileRepo.findOne({
       where: { id, user: {is_active: 1} },
       relations: ['photos', 'user'],
     });
     if (!profile) throw new NotFoundException('Profile not found');
+    await this.assertNotBlocked(profile, viewerId);
 
     if (profile?.photos?.length) {
       // Was `photo.isActive = 1` (assignment), which kept deleted photos and marked them active.
@@ -211,12 +226,13 @@ export class ProfilesService {
     return this.toProfileResponse(profile);
   }
 
-  async findByCode(id: string) {
+  async findByCode(id: string, viewerId?: string) {
     const profile = await this.profileRepo.findOne({
       where: { profileCode: id , user: {is_active: 1} },
       relations: ['photos', 'user'],
     });
     if (!profile) throw new NotFoundException('Profile not found');
+    await this.assertNotBlocked(profile, viewerId);
     if (profile?.photos?.length) {
       profile.photos = profile.photos.filter(photo => photo.isActive === 1);
       profile.photos.sort(

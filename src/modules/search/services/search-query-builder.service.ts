@@ -1,3 +1,4 @@
+import { notBlockedWithViewerSql } from 'src/shared/utils/member-blocks.util';
 import { Injectable } from '@nestjs/common';
 import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
 
@@ -54,6 +55,8 @@ export class SearchQueryBuilderService {
 
     if (options.excludeUserId) {
       qb.andWhere('u.id != :selfId', { selfId: options.excludeUserId });
+      // Members either side has blocked never appear in each other's results.
+      qb.andWhere(notBlockedWithViewerSql('u.id'), { blockViewerId: options.excludeUserId });
     }
 
     this.applyProfession(qb, intent);

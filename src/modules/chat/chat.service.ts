@@ -1,3 +1,4 @@
+import { blockedAccountIds, isBlockedBetween } from 'src/shared/utils/member-blocks.util';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -32,10 +33,14 @@ export class ChatService {
       .orderBy('c.createdAt', 'DESC')
       .getMany();
 
+    // Conversations with a member either side has blocked are hidden from both.
+    const blocked = new Set(await blockedAccountIds(this.convRepo.manager, userId));
+    const visible = convos.filter((c) => !blocked.has(c.participantOneId === userId ? c.participantTwoId : c.participantOneId));
+
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
 
     const result = await Promise.all(
-      convos.map(async (c) => {
+      visible.map(async (c) => {
         const partnerId = c.participantOneId === userId ? c.participantTwoId : c.participantOneId;
 
         const [lastMessage, partner] = await Promise.all([
@@ -78,6 +83,19 @@ export class ChatService {
     return convo;
   }
 
+  /**
+   * [requireParticipant] plus: neither member has blocked the other. Used before anything is sent
+   * (text, attachment upload). Reading the history stays allowed.
+   */
+  async requireCanMessage(conversationId: string, userId: string): Promise<Conversation> {
+    const convo = await this.requireParticipant(conversationId, userId);
+    const partnerId = convo.participantOneId === userId ? convo.participantTwoId : convo.participantOneId;
+    if (await isBlockedBetween(this.convRepo.manager, userId, partnerId)) {
+      throw new ForbiddenException("You can't message this member.");
+    }
+    return convo;
+  }
+
   async getMessages(conversationId: string, userId: string) {
     await this.requireParticipant(conversationId, userId);
 
@@ -88,6 +106,9 @@ export class ChatService {
   }
 
   async startConversation(userId: string, receiverId: string) {
+    if (await isBlockedBetween(this.convRepo.manager, userId, receiverId)) {
+      throw new ForbiddenException("You can't message this member.");
+    }
     return this.startConversationByProfiles(userId, receiverId);
   }
 
@@ -115,7 +136,7 @@ export class ChatService {
   }
 
   async sendMessage(conversationId: string, senderId: string, content: string, type = 'text') {
-    const convo = await this.requireParticipant(conversationId, senderId);
+    const convo = await this.requireCanMessage(conversationId, senderId);
 
     const receiverId = convo.participantOneId === senderId ? convo.participantTwoId : convo.participantOneId;
 
@@ -153,7 +174,7 @@ export class ChatService {
   }
 
   async sendAttachment(conversationId: string, senderId: string, fileUrl: string) {
-    const convo = await this.requireParticipant(conversationId, senderId);
+    const convo = await this.requireCanMessage(conversationId, senderId);
 
     const receiverId = convo.participantOneId === senderId ? convo.participantTwoId : convo.participantOneId;
 

@@ -112,18 +112,19 @@ export class ProfilesController {
   @ApiResponse({ status: 200, description: 'Profile found' })
   @ApiResponse({ status: 404, description: 'Profile not found' })
   async findById(@Request() req: any, @Param('id') id: string) {
-    const profile = await this.profilesService.findById(id);
+    const profile = await this.profilesService.findById(id, req.user?.id);
     // Fire-and-forget: recording a visit must never delay or fail the response.
     void this.profileVisitsService.recordVisit(req.user?.id, id);
     return profile;
   }
 
   @Get('code/:id')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Get profile by code' })
   @ApiResponse({ status: 200, description: 'Profile found' })
   @ApiResponse({ status: 404, description: 'Profile not found' })
-  findByCode(@Param('id') id: string) {
-    return this.profilesService.findByCode(id);
+  findByCode(@Request() req: any, @Param('id') id: string) {
+    return this.profilesService.findByCode(id, req.user?.id);
   }
 
   @Patch('new')

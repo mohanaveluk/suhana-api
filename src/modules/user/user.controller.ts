@@ -50,6 +50,16 @@ export class UserController {
         return this.userService.getUserRoleById(req.user.id);
     }
 
+    // Must stay above @Get(':id'), which would otherwise take "blocked" as an id.
+    @Get('blocked')
+    @UseGuards(JwtAuthGuard)
+    @ApiBearerAuth('JWT-auth')
+    @ApiOperation({ summary: 'Members the caller has blocked (name and profile code only)' })
+    @ApiResponse({ status: 200, description: 'Blocked members, newest first' })
+    getBlockedUsers(@Request() req: any) {
+        return this.userService.getBlockedUsers(req.user.id);
+    }
+
     @Get(':id')
     @UseGuards(JwtAuthGuard)
     @ApiBearerAuth('JWT-auth')
@@ -127,6 +137,15 @@ export class UserController {
     @ApiResponse({ status: 201, description: 'User blocked' })
     blockUser(@Param('id') id: string, @Request() req: any) {
         return this.userService.blockUser(req.user.id, id);
+    }
+
+    @Delete(':id/block')
+    @UseGuards(JwtAuthGuard)
+    @ApiBearerAuth('JWT-auth')
+    @ApiOperation({ summary: 'Unblock a member the caller blocked' })
+    @ApiResponse({ status: 200, description: 'User unblocked' })
+    unblockUser(@Param('id') id: string, @Request() req: any) {
+        return this.userService.unblockUser(req.user.id, id);
     }
 
     @Post(':id/report')

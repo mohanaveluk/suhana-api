@@ -93,7 +93,7 @@ export class ChatController {
     ) {
         if (!file) throw new BadRequestException('No file provided');
         // Check membership before uploading, so outsiders can't store files in the bucket.
-        await this.chatService.requireParticipant(id, req.user.id);
+        await this.chatService.requireCanMessage(id, req.user.id);
         await this.cloudStorageService.isFileValid(file);
         const url = await this.cloudStorageService.uploadFile(file, 'chat-attachments');
         return this.chatService.sendAttachment(id, req.user.id, url);
