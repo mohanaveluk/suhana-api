@@ -31,7 +31,6 @@ import { Request as ExpRequest } from 'express';
 import { ResponseDto } from 'src/common/dto/response.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { CloudStorageService } from 'src/common/services/cloud-storage.service';
-import Anthropic from "@anthropic-ai/sdk";
 import { ChatService } from './chat.service';
 import { SendMessageDto, StartConversationDto, TypingDto } from './dto/chat.dto';
 
@@ -42,55 +41,10 @@ import { SendMessageDto, StartConversationDto, TypingDto } from './dto/chat.dto'
 @UseGuards(JwtAuthGuard)
 export class ChatController {
     constructor(
-        private readonly anthropic: Anthropic,
         private readonly chatService: ChatService,
         private readonly cloudStorageService: CloudStorageService,
     ) { }
 
-    @Post('request')
-    @ApiOperation({
-        summary: 'Chat with the suhana assistant',
-        description: 'Send a message to the suhana assistant and receive a response.',
-    })
-    @ApiBody({
-        description: 'Message to send to the suhana assistant',
-        schema: {
-            type: 'object',
-            properties: {
-                messages: {
-                    type: 'string',
-                    example: 'What is the current status of my suhana?',
-                },
-            },
-            required: ['message'],
-        },
-    })
-    @ApiResponse({
-        status: HttpStatus.OK,
-        description: 'Response from the suhana assistant',
-        schema: {
-            type: 'object',
-            properties: {
-                response: {
-                    type: 'string',
-                    example: 'Your suhana is currently published and has received 150 votes.',
-                },
-            },
-        },
-    })
-    async chat(@Body() body: { messages: any[]; system: string }) {
-
-        const response = await this.anthropic.messages.create({
-            model: 'claude-sonnet-4-20250514',
-            max_tokens: 1000,
-            system: body.system,
-            messages: body.messages,
-        });
-
-        //return new ResponseDto<string>(true, 'Response from suhana assistant',response, null);
-        return response;
-
-    }
 
     @Get('conversations')
     @ApiOperation({ summary: 'Get all conversations for the current user' })
