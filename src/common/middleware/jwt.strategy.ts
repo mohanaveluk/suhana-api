@@ -5,6 +5,7 @@ import { AccountRolesService } from 'src/modules/account-roles/account-roles.ser
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { RoleEntity } from 'src/modules/user/entity/roles.entity';
 import { User } from 'src/modules/user/entity/user.entity';
+import { accountMayUseApi } from 'src/shared/utils/account-state.util';
 //import { Role } from 'src/entities/user/roles.entity';
 //import { User } from 'src/entities/user/user.entity';
 import { Repository } from 'typeorm';
@@ -34,6 +35,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!user) {
       throw new UnauthorizedException('User not found');
+    }
+
+    // A deleted or switched-off account loses access at once, not when its token expires.
+    if (!accountMayUseApi(user)) {
+      throw new UnauthorizedException('Account is no longer active');
     }
 
     const role = await this.roleRepository.findOne({
