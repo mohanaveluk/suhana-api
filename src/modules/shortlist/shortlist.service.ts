@@ -1,7 +1,19 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Match } from '../user/entity';
+import { toSafeUser } from 'src/shared/utils/safe-user.util';
+
+/**
+ * Shapes a match row before it is returned. `Match` loads both users eagerly, and
+ * these endpoints used to send them as stored: password hash, email, mobile,
+ * verification code, temp_guid and address of the other member (and of the
+ * caller). Both users now go through `toSafeUser`; the row keeps its shape.
+ */
+export function toShortlistResponse<T extends Match | null | undefined>(match: T): T {
+  if (!match) return match;
+  return { ...match, user: toSafeUser(match.user), matchedUser: toSafeUser(match.matchedUser) } as T;
+}
 
 @Injectable()
 export class ShortlistService {
@@ -10,27 +22,15 @@ export class ShortlistService {
   ) {}
 
   async getShortlisted(userId: string) {
-    return this.matchRepo.find({
-      where: { userId, status: 'shortlisted' },
-      relations: ['matchedUser', 'matchedUser.profile', 'matchedUser.profile.photos'],
-      order: { suggestedAt: 'DESC' },
-    });
+    return this.listByStatus(userId, 'shortlisted');
   }
 
   async getInterested(userId: string) {
-    return this.matchRepo.find({
-      where: { userId, status: 'interested' },
-      relations: ['matchedUser', 'matchedUser.profile', 'matchedUser.profile.photos'],
-      order: { suggestedAt: 'DESC' },
-    });
+    return this.listByStatus(userId, 'interested');
   }
 
   async getConnected(userId: string) {
-    return this.matchRepo.find({
-      where: { userId, status: 'connected' },
-      relations: ['matchedUser', 'matchedUser.profile', 'matchedUser.profile.photos'],
-      order: { suggestedAt: 'DESC' },
-    });
+    return this.listByStatus(userId, 'connected');
   }
 
   async shortlistUser(userId: string, matchedUserId: string) {
@@ -47,11 +47,11 @@ export class ShortlistService {
         status: 'shortlisted',
         currentStep: 1,
       });
-      return this.matchRepo.save(newMatch);
+      return toShortlistResponse(await this.matchRepo.save(newMatch));
     }
     match.status = 'shortlisted';
     match.currentStep = Math.max(match.currentStep, 1);
-    return this.matchRepo.save(match);
+    return toShortlistResponse(await this.matchRepo.save(match));
   }
 
   async deShortlistUser(userId: string, matchedUserId: string) {
@@ -62,7 +62,7 @@ export class ShortlistService {
     if (!match) throw new NotFoundException('Match not found');
     match.status = 'suggested';
     match.currentStep = 0;
-    return this.matchRepo.save(match);
+    return toShortlistResponse(await this.matchRepo.save(match));
   }
 
   async shortlist(matchId: string) {
@@ -89,6 +89,15 @@ export class ShortlistService {
     return this.updateMatchStatus(matchId, 'suggested');
   }
 
+  private async listByStatus(userId: string, status: string) {
+    const rows = await this.matchRepo.find({
+      where: { userId, status },
+      relations: ['matchedUser', 'matchedUser.profile', 'matchedUser.profile.photos'],
+      order: { suggestedAt: 'DESC' },
+    });
+    return rows.map((row) => toShortlistResponse(row));
+  }
+
   private async updateMatchStatus(matchId: string, status: string) {
     const match = await this.matchRepo.findOne({
       where: { id: matchId },
@@ -102,6 +111,6 @@ export class ShortlistService {
     if (status === 'connected') match.currentStep = 3;
     if (status === 'suggested') match.currentStep = 0;
 
-    return this.matchRepo.save(match);
+    return toShortlistResponse(await this.matchRepo.save(match));
   }
 }

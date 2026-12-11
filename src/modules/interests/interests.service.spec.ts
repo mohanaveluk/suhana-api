@@ -121,6 +121,21 @@ describe('InterestsService — My Interests lifecycle', () => {
       expect(auditEmitter.emit).toHaveBeenCalledWith(expect.objectContaining({ eventType: AuditEventType.INTEREST_ACCEPTED }));
     });
 
+    it('the accept response leaves out the sender’s account secrets and contact details', async () => {
+      const { service, interestRepo } = setup();
+      interestRepo.findOne.mockResolvedValue(pending({
+        fromUser: {
+          id: 'groom', first_name: 'G', email: 'g@example.test', mobile: '9876543210', password: '$2b$hash',
+          verification_code: '123456', temp_guid: 'secret', address_line1: '1 Street', profile: { firstName: 'G' },
+        },
+      }));
+      const saved: any = await service.accept('i1', 'bride');
+      for (const key of ['email', 'password', 'verification_code', 'temp_guid', 'address_line1']) {
+        expect(saved.fromUser).not.toHaveProperty(key);
+      }
+      expect(saved.fromUser).toMatchObject({ id: 'groom', first_name: 'G', mobile: '**********' });
+    });
+
     it('cannot accept across a block', async () => {
       const { service, interestRepo } = setup({ blockCount: 1 });
       interestRepo.findOne.mockResolvedValue(pending());
@@ -186,6 +201,28 @@ describe('InterestsService — My Interests lifecycle', () => {
       const saved = await service.markRead('i1', 'bride');
       expect(saved).toEqual(expect.objectContaining({ isRead: true }));
       expect(saved.readAt).toBeInstanceOf(Date);
+    });
+  });
+
+  describe('getSent', () => {
+    it('leaves out the recipient’s account secrets and contact details, keeps the rest', async () => {
+      const { service, interestRepo } = setup();
+      const toUser = {
+        id: 'bride', first_name: 'B', email: 'b@example.test', mobile: '9876543210', password: '$2b$hash',
+        verification_code: '123456', temp_guid: 'secret', postal_code: '600001',
+        profile: { firstName: 'B', photos: [{ url: 'p.jpg' }] },
+      };
+      interestRepo.find = jest.fn().mockResolvedValue([pending({ toUser })]);
+
+      const [row]: any[] = await service.getSent('groom');
+
+      for (const key of ['email', 'password', 'verification_code', 'temp_guid', 'postal_code']) {
+        expect(row.toUser).not.toHaveProperty(key);
+      }
+      expect(row).toMatchObject({ id: 'i1', toUserId: 'bride', status: 'pending' });
+      expect(row.toUser).toMatchObject({ id: 'bride', first_name: 'B', mobile: '**********' });
+      expect(row.toUser.profile.photos).toEqual([{ url: 'p.jpg' }]);
+      expect(toUser.email).toBe('b@example.test');
     });
   });
 });
