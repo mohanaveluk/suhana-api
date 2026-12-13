@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { isBlockedBetween } from 'src/shared/utils/member-blocks.util';
 import { toSafeUser } from 'src/shared/utils/safe-user.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, SelectQueryBuilder } from 'typeorm';
@@ -17,6 +18,18 @@ import { AuditEventType } from '../audit/enums/audit-event-type.enum';
 import { match } from 'assert';
 
 type TextBlock = Anthropic.Messages.TextBlock;
+
+/** Display names for the keys `computeCompatibilityRules` returns. */
+const COMPATIBILITY_LABELS: Record<string, string> = {
+  education: 'Education',
+  location: 'Location',
+  familyValues: 'Family values',
+  religion: 'Religion',
+  motherTongue: 'Mother tongue',
+  ageGap: 'Age',
+  income: 'Income',
+  career: 'Career',
+};
 
 @Injectable()
 export class MatchesService {
@@ -472,6 +485,44 @@ export class MatchesService {
       if (r.trustIndicator) map.set(r.userId, r.trustIndicator);
     }
     return map;
+  }
+
+  /**
+   * Rule-based compatibility between the caller and one member, by **profile** id.
+   * Uses the same deterministic rules `generateMatches` stores as `matchPercentage`;
+   * nothing is saved and no AI is called. For clients that only display the score
+   * (the mobile app). Unknown, inactive or blocked either way → the same 404.
+   */
+  async getCompatibilityWithProfile(userId: string, profileId: string) {
+    const [viewer, target] = await Promise.all([
+      this.userRepo.findOne({ where: { id: userId }, relations: ['profile'] }),
+      this.profileRepo.findOne({
+        where: { id: profileId, user: { is_active: 1 } },
+        relations: ['user'],
+      }),
+    ]);
+    if (!viewer?.profile) {
+      throw new NotFoundException('Create your profile to see compatibility.');
+    }
+    if (!target?.user) throw new NotFoundException('Profile not found');
+    if (target.user.id === userId) {
+      throw new BadRequestException('Choose another member to compare with.');
+    }
+    if (await isBlockedBetween(this.profileRepo.manager, userId, target.user.id)) {
+      throw new NotFoundException('Profile not found');
+    }
+
+    const { total, breakdown } = computeCompatibilityRules(viewer.profile, target);
+    return {
+      profileId: target.id,
+      matchPercentage: total,
+      breakdown: Object.entries(breakdown).map(([key, score]) => ({
+        key,
+        label: COMPATIBILITY_LABELS[key] ?? key,
+        score,
+      })),
+      badges: generateBadges(breakdown),
+    };
   }
 
   async getMatchesByUsers(userId: string, matchedUserId: string) {
