@@ -1,8 +1,12 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { isBlockedBetween } from 'src/shared/utils/member-blocks.util';
+import {
+  blockedAccountIds,
+  isBlockedBetween,
+  notBlockedWithViewerSql,
+} from 'src/shared/utils/member-blocks.util';
 import { toSafeUser } from 'src/shared/utils/safe-user.util';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, SelectQueryBuilder } from 'typeorm';
+import { In, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { OnEvent } from '@nestjs/event-emitter';
 import Anthropic from '@anthropic-ai/sdk';
 import { HoroscopeCompatibilityReport, Match, Profile, User, UserSubscription } from '../user/entity';
@@ -144,7 +148,10 @@ export class MatchesService {
     return this.formatMatches(matchesWithRelations, interestStatusMap);
   }
 
-  /** Eligible opposite-gender candidates, excluding the requester. Unordered, unlimited. */
+  /**
+   * Eligible opposite-gender candidates, excluding the requester and anyone with
+   * an active block either way. Unordered, unlimited.
+   */
   private baseCandidateQuery(
     userId: string,
     gender: string,
@@ -157,7 +164,8 @@ export class MatchesService {
       .andWhere('p.status = :status', { status: 'active' })
       .andWhere('p.is_searchable = :isSearchable', { isSearchable: 1 })
       .andWhere('u.id != :userId', { userId })
-      .andWhere('u.is_active = :ustatus', { ustatus: 1 });
+      .andWhere('u.is_active = :ustatus', { ustatus: 1 })
+      .andWhere(notBlockedWithViewerSql('u.id'), { blockViewerId: userId });
   }
 
   /**
@@ -416,8 +424,12 @@ export class MatchesService {
   }
 
   async getMatches(userId: string) {
+    // Stored matches stay in the table after a block; leave those members out.
+    const blocked = await blockedAccountIds(this.matchRepo.manager, userId);
     const matches = await this.matchRepo.find({
-      where: { userId },
+      where: blocked.length
+        ? { userId, matchedUserId: Not(In(blocked)) }
+        : { userId },
       relations: [
         'matchedUser',
         'matchedUser.profile',
