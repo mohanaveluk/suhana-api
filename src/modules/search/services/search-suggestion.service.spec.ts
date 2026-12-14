@@ -180,6 +180,20 @@ describe('SearchSuggestionService', () => {
       expect(result[0].text.toLowerCase()).toContain('tamil doctors');
     });
 
+    it('shows the IT industry and abbreviations in their proper case', async () => {
+      const service = makeService(undefined, [
+        { query: 'show hindu brides working in it', searchCount: 90, averageResults: 12 },
+        { query: 'it professionals with an mba in the usa', searchCount: 80, averageResults: 9 },
+        { query: 'grooms who love it', searchCount: 70, averageResults: 5 },
+      ]);
+      const result = texts(await service.suggest('', 5));
+
+      expect(result).toContain('Show Hindu brides working in the IT profession');
+      expect(result).toContain('IT professionals with an MBA in the USA');
+      // "it" as a pronoun is left alone.
+      expect(result).toContain('Grooms who love it');
+    });
+
     it('skips popular queries that historically return nothing', async () => {
       const service = makeService(undefined, [
         { query: 'astronaut in antarctica', searchCount: 50, averageResults: 0 },

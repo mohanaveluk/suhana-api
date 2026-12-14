@@ -252,7 +252,7 @@ export class SearchSuggestionService {
         // walks members into an empty result set.
         if (entry.averageResults <= 0) continue;
         out.push({
-          text: this.titleCasePhrase(entry.query),
+          text: this.popularPhrase(entry.query),
           type: SuggestionType.POPULAR,
           facet: null,
           value: null,
@@ -374,6 +374,31 @@ export class SearchSuggestionService {
     return value.charAt(0).toUpperCase() + value.slice(1);
   }
 
+  /**
+   * Popular searches are stored lower-cased, so "working in IT" comes back as
+   * "working in it", which reads as the pronoun. Restore the industry and a few
+   * common abbreviations for display. The result still parses the same way:
+   * the intent parser reads an upper-case "IT" as the IT industry.
+   */
+  private popularPhrase(value: string): string {
+    if (!value) return value;
+    const text = value
+      .replace(
+        /\b(working|works|work|employed|job|jobs|career|careers) in (?:the )?it(?= *$| (?:and|or|with|from|in|at|who|near)\b)/g,
+        '$1 in the IT profession',
+      )
+      .replace(
+        /\bit (sector|industry|field|domain|company|companies|firm|firms|services|professional|professionals|job|jobs|background|employee|employees|engineer|engineers)\b/g,
+        'IT $1',
+      )
+      .replace(/\b(mba|mbbs|nri|nris|usa|uk)\b/g, (m) =>
+        m === 'nris' ? 'NRIs' : m.toUpperCase(),
+      )
+      .replace(/\bphd\b/g, 'PhD')
+      .replace(PROPER_NOUNS, (m) => m.charAt(0).toUpperCase() + m.slice(1));
+    return this.titleCasePhrase(text);
+  }
+
   private dedupe(items: SuggestionItemDto[]): SuggestionItemDto[] {
     const seen = new Set<string>();
     return items.filter((item) => {
@@ -396,3 +421,14 @@ export const SEARCH_SUGGESTION_EXAMPLES = [
   'Show verified premium members in Texas',
   'Find someone who values family more than career',
 ];
+
+/** Religions, communities and languages, capitalised in popular-search text. */
+const PROPER_NOUNS = new RegExp(
+  `\\b(${[
+    'hindu', 'hindus', 'muslim', 'muslims', 'christian', 'christians', 'sikh', 'sikhs',
+    'jain', 'jains', 'buddhist', 'buddhists', 'parsi', 'jewish', 'brahmin', 'brahmins',
+    'tamil', 'telugu', 'kannada', 'malayalam', 'hindi', 'marathi', 'gujarati',
+    'bengali', 'punjabi', 'urdu', 'odia', 'english', 'indian', 'indians',
+  ].join('|')})\\b`,
+  'g',
+);
