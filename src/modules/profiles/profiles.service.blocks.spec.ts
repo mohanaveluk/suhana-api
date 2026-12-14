@@ -26,7 +26,7 @@ describe('ProfilesService — blocks', () => {
     const logger = { error: jest.fn(), debug: jest.fn(), log: jest.fn() };
     service = new ProfilesService(
       profileRepo as any, {} as any, {} as any, {} as any, {} as any, {} as any,
-      logger as any, {} as any, {} as any, {} as any, personality as any,
+      logger as any, {} as any, {} as any, {} as any, personality as any, {} as any,
     );
   });
 

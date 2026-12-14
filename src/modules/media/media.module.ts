@@ -4,6 +4,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { MediaFile } from './entity/media-file.entity';
 import { VoiceUploadController } from './voice-upload.controller';
 import { VoiceUploadService } from './voice-upload.service';
+import { VideoUploadController } from './video-upload.controller';
+import { VideoUploadService } from './video-upload.service';
 import { AudioMetadataService } from './audio-metadata.service';
 import { AudioProcessingService } from './audio-processing.service';
 import { CloudStorageService } from 'src/common/services/cloud-storage.service';
@@ -15,13 +17,14 @@ import { LogModule } from '../logger/log.module';
 // documents without a schema change.
 @Module({
   imports: [TypeOrmModule.forFeature([MediaFile, User]), LogModule],
-  controllers: [VoiceUploadController],
+  controllers: [VoiceUploadController, VideoUploadController],
   providers: [
     VoiceUploadService,
+    VideoUploadService,
     AudioMetadataService,
     AudioProcessingService,
     CloudStorageService,
   ],
-  exports: [VoiceUploadService, AudioMetadataService],
+  exports: [VoiceUploadService, VideoUploadService, AudioMetadataService],
 })
 export class MediaModule {}

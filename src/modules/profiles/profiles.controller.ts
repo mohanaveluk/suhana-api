@@ -18,6 +18,7 @@ import { ShareProfileDto } from './dto/share-profile.dto';
 import {
   SetVoiceIntroductionDto, VoiceIntroductionResponseDto,
 } from './dto/voice-introduction.dto';
+import { SetVideoIntroductionDto } from '../media/dto/video-upload.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard, OptionalJwtRejectInvalidGuard } from 'src/common/guards/optional-jwt-auth.guard';
 import { ProfileVisitsService } from '../profile-visits/profile-visits.service';
@@ -203,6 +204,36 @@ export class ProfilesController {
   @ApiResponse({ status: 404, description: 'User or profile not found' })
   removeVoiceIntroduction(@Request() req: any) {
     return this.profilesService.removeVoiceIntroduction(req.user.id);
+  }
+
+  // PUT /api/v1/profiles/me/video-introduction
+  @Put('me/video-introduction')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Save the video introduction URL on the profile',
+    description:
+      'Attaches a video uploaded via `POST /profile/video/upload`. The URL is checked against ' +
+      'your own upload history; another member\'s video or any external URL is rejected.',
+  })
+  @ApiBody({ type: SetVideoIntroductionDto })
+  @ApiResponse({ status: 200, description: 'Video introduction saved' })
+  @ApiResponse({ status: 400, description: 'Missing or unrecognised video URL' })
+  setVideoIntroduction(@Request() req: any, @Body() dto: SetVideoIntroductionDto) {
+    return this.profilesService.setVideoIntroduction(req.user.id, dto.videoIntroUrl);
+  }
+
+  // DELETE /api/v1/profiles/me/video-introduction
+  @Delete('me/video-introduction')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Remove the video introduction from the profile',
+    description: 'Clears `videoIntroUrl` on the profile. The uploaded file is retained in storage.',
+  })
+  @ApiResponse({ status: 200, description: 'Video introduction removed' })
+  removeVideoIntroduction(@Request() req: any) {
+    return this.profilesService.removeVideoIntroduction(req.user.id);
   }
 
   @Post('share')

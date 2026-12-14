@@ -17,6 +17,7 @@ import { AuditEmitter } from '../audit/audit.emitter';
 import { AuditEventType } from '../audit/enums/audit-event-type.enum';
 import { AuditEntityType } from '../audit/enums/audit-entity-type.enum';
 import { VoiceUploadService } from '../media/voice-upload.service';
+import { VideoUploadService } from '../media/video-upload.service';
 import { DateService } from 'src/shared/services/date.service';
 import { shareProfileEmailTemplate, ShareProfileParams } from 'src/shared/email/templates/share-profile.email.template';
 import { PersonalityService } from '../personality/personality.service';
@@ -39,6 +40,7 @@ export class ProfilesService {
     private voiceUploadService: VoiceUploadService,
     private dateService: DateService,
     private personalityService: PersonalityService,
+    private videoUploadService: VideoUploadService,
   ) {}
 
   // Scalar profile fields worth tracking for the audit trail / change detection.
@@ -881,6 +883,77 @@ async shareProfileByGuest(userId: string, dto: ShareProfileDto, domain: string):
       success: true,
       message: 'Voice introduction removed successfully.',
       data: { profileId: saved.id, voiceIntroductionUrl: null },
+    };
+  }
+
+  /**
+   * Attach an uploaded video introduction to the caller's profile. Like the voice
+   * introduction, the URL must be one of the caller's own uploads.
+   */
+  async setVideoIntroduction(userId: string, videoIntroUrl: string) {
+    const user = await this.userRepo.findOne({ where: { id: userId }, relations: ['profile'] });
+    if (!user) throw new NotFoundException('User not found');
+    if (!user.profile) throw new NotFoundException('Profile not found');
+
+    const media = await this.videoUploadService.findOwnedVideoByUrl(userId, videoIntroUrl);
+    if (!media) {
+      throw new BadRequestException(
+        'Unknown video introduction URL. Upload the video via ' +
+        '/profile/video/upload first, then save the URL it returns.',
+      );
+    }
+
+    const previous = user.profile.videoIntroUrl ?? null;
+    user.profile.videoIntroUrl = videoIntroUrl;
+    const saved = await this.profileRepo.save(user.profile);
+
+    this.auditEmitter.emit({
+      eventType: AuditEventType.PROFILE_UPDATED,
+      entityType: AuditEntityType.PROFILE,
+      entityId: saved.id,
+      userId,
+      profileId: saved.id,
+      oldValue: { videoIntroUrl: previous },
+      newValue: { videoIntroUrl },
+      changedFields: ['videoIntroUrl'],
+      description: 'Video introduction attached to profile',
+    });
+
+    return {
+      success: true,
+      message: 'Video introduction saved successfully.',
+      data: { profileId: saved.id, videoIntroUrl: saved.videoIntroUrl, durationSeconds: media.durationSeconds },
+    };
+  }
+
+  /** Remove the video introduction from the profile. The stored file is retained. */
+  async removeVideoIntroduction(userId: string) {
+    const user = await this.userRepo.findOne({ where: { id: userId }, relations: ['profile'] });
+    if (!user) throw new NotFoundException('User not found');
+    if (!user.profile) throw new NotFoundException('Profile not found');
+
+    const previous = user.profile.videoIntroUrl ?? null;
+    user.profile.videoIntroUrl = null;
+    const saved = await this.profileRepo.save(user.profile);
+
+    if (previous) {
+      this.auditEmitter.emit({
+        eventType: AuditEventType.PROFILE_UPDATED,
+        entityType: AuditEntityType.PROFILE,
+        entityId: saved.id,
+        userId,
+        profileId: saved.id,
+        oldValue: { videoIntroUrl: previous },
+        newValue: { videoIntroUrl: null },
+        changedFields: ['videoIntroUrl'],
+        description: 'Video introduction removed from profile',
+      });
+    }
+
+    return {
+      success: true,
+      message: 'Video introduction removed successfully.',
+      data: { profileId: saved.id, videoIntroUrl: null },
     };
   }
 
