@@ -290,8 +290,20 @@ export const REMARRIAGE_PHRASES = [
 
 // ─── Gender being searched for ──────────────────────────────────────────────
 export const GENDER_DICTIONARY: DictionaryEntry[] = [
-  { canonical: 'bride', synonyms: ['bride', 'girl', 'woman', 'female', 'lady', 'she', 'her'] },
-  { canonical: 'groom', synonyms: ['groom', 'boy', 'man', 'male', 'guy', 'gentleman', 'he', 'him'] },
+  {
+    canonical: 'bride',
+    synonyms: [
+      'bride', 'brides', 'girl', 'girls', 'woman', 'women', 'female', 'females',
+      'lady', 'ladies', 'she', 'her',
+    ],
+  },
+  {
+    canonical: 'groom',
+    synonyms: [
+      'groom', 'grooms', 'bridegroom', 'bridegrooms', 'boy', 'boys', 'man', 'men',
+      'male', 'males', 'guy', 'guys', 'gentleman', 'gentlemen', 'he', 'him',
+    ],
+  },
 ];
 
 // ─── US states (the platform's primary market) ──────────────────────────────

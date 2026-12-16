@@ -86,7 +86,15 @@ export class AiSearchService {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 20;
 
-    const parsed = await this.resolveIntent(dto.query, dto.refreshIntent === true);
+    let parsed = await this.resolveIntent(dto.query, dto.refreshIntent === true);
+
+    // A signed-in member who doesn't name a gender is looking for the opposite
+    // one (same rule as findSimilar). Copied, not mutated: the parsed intent may
+    // be the cached object shared with other users' identical queries.
+    if (!parsed.intent.gender && ctx.userId) {
+      const gender = await this.oppositeGenderOf(ctx.userId);
+      if (gender) parsed = { ...parsed, intent: { ...parsed.intent, gender } };
+    }
 
     // "Similar to <name>" and "similar to my shortlisted" widen the intent
     // before it reaches SQL.
@@ -298,6 +306,27 @@ export class AiSearchService {
       corrections: {},
       searchTimeMs,
     };
+  }
+
+  /**
+   * The gender a member is looking for: the opposite of their own profile's.
+   * Null when they have no profile or gender yet; best-effort, never fails a search.
+   */
+  private async oppositeGenderOf(userId: string): Promise<'bride' | 'groom' | null> {
+    try {
+      const own = await this.profileRepo.findOne({
+        where: { user: { id: userId } },
+        select: { id: true, gender: true },
+      });
+      const g = own?.gender?.toLowerCase();
+      return g === 'groom' ? 'bride' : g === 'bride' ? 'groom' : null;
+    } catch (err) {
+      this.logger.error(
+        `Viewer gender lookup failed for AI search: ${err instanceof Error ? err.message : String(err)}`,
+        AiSearchService.name,
+      );
+      return null;
+    }
   }
 
   /** Distils a profile into the intent that would have found people like it. */
