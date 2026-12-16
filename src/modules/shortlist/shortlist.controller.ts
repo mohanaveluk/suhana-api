@@ -39,38 +39,38 @@ export class ShortlistController {
 
   @Patch(':id/shortlist')
   @ApiOperation({ summary: 'Shortlist a match' })
-  shortlist(@Param('id') id: string) {
-    return this.shortlistService.shortlist(id);
+  shortlist(@Request() req: any, @Param('id') id: string) {
+    return this.shortlistService.shortlist(id, req.user.id);
   }
 
   @Patch(':id/interest')
   @ApiOperation({ summary: 'Express interest in a match' })
-  expressInterest(@Param('id') id: string) {
-    return this.shortlistService.expressInterest(id);
+  expressInterest(@Request() req: any, @Param('id') id: string) {
+    return this.shortlistService.expressInterest(id, req.user.id);
   }
 
   @Patch(':id/connect')
   @ApiOperation({ summary: 'Connect with a match' })
-  connect(@Param('id') id: string) {
-    return this.shortlistService.connect(id);
+  connect(@Request() req: any, @Param('id') id: string) {
+    return this.shortlistService.connect(id, req.user.id);
   }
 
   @Patch(':id/skip')
   @ApiOperation({ summary: 'Skip a match' })
-  skip(@Param('id') id: string) {
-    return this.shortlistService.skip(id);
+  skip(@Request() req: any, @Param('id') id: string) {
+    return this.shortlistService.skip(id, req.user.id);
   }
 
   @Patch(':id/reconsider')
   @ApiOperation({ summary: 'Reconsider a skipped match' })
-  reconsider(@Param('id') id: string) {
-    return this.shortlistService.reconsider(id);
+  reconsider(@Request() req: any, @Param('id') id: string) {
+    return this.shortlistService.reconsider(id, req.user.id);
   }
 
   @Patch(':id/reset')
   @ApiOperation({ summary: 'Reset a match to suggested' })
-  resetToSuggested(@Param('id') id: string) {
-    return this.shortlistService.resetToSuggested(id);
+  resetToSuggested(@Request() req: any, @Param('id') id: string) {
+    return this.shortlistService.resetToSuggested(id, req.user.id);
   }
 
   @Delete('user/:matchedUserId')

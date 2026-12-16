@@ -15,6 +15,7 @@ import {
   SearchSuggestionsResponseDto,
 } from '../dto/ai-search.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from 'src/common/guards/optional-jwt-auth.guard';
 import { Public } from 'src/common/decorators/public.decorator';
 
 @ApiTags('AI Search')
@@ -29,6 +30,10 @@ export class AiSearchController {
 
   // POST /api/v1/search/ai
   @Post('ai')
+  // Optional sign-in: guests can search; for members req.user is set, which the search needs to
+  // leave out their own profile and members either side has blocked, infer the gender they're
+  // looking for and add personality types. Without a guard req.user was always empty here.
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: 'Natural-language profile search',
     description:

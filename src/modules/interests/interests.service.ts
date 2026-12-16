@@ -15,6 +15,7 @@ import { AuditEmitter } from '../audit/audit.emitter';
 import { AuditEventType } from '../audit/enums/audit-event-type.enum';
 import { AuditEntityType } from '../audit/enums/audit-entity-type.enum';
 import { UserSettings } from '../settings/entity/user-settings.entity';
+import { toSafeUser } from 'src/shared/utils/safe-user.util';
 
 /** Anti-spam cap on interests a member can send in any 24-hour window. */
 export const MAX_INTERESTS_PER_DAY = 50;
@@ -50,7 +51,8 @@ export class InterestsService {
       order: { createdAt: 'DESC' },
       });
 
-    return interests;
+    // The recipient's account row is embedded; send only what other members may see.
+    return interests.map((i) => ({ ...i, toUser: toSafeUser(i.toUser) }));
   }
 
   async getSent1(userId: string) {
@@ -144,7 +146,6 @@ export class InterestsService {
     this.logger.debug('Sending email...');
     await this.emailService.sendEmail({
       to: recipient.email,
-      cc: "gcpstudy0@gmail.com",
       subject: `${sender.first_name} is interested in your profile – Aurora Matrimony`,
       html: interestRequestEmailTemplate({
         recipientFirstName: recipient.first_name,
@@ -183,7 +184,9 @@ export class InterestsService {
     if (await this.isBlockedBetween(interest.fromUserId, interest.toUserId)) {
       throw new ForbiddenException('You cannot accept an interest from this member');
     }
-    return this.completeAcceptance(interest);
+    const saved = await this.completeAcceptance(interest);
+    // `fromUser` was loaded for the email; don't return the sender's account row.
+    return { ...saved, fromUser: toSafeUser(saved.fromUser) };
   }
 
   async findPendingInterest(interestId: string, guid: string) {

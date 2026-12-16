@@ -334,4 +334,53 @@ describe('SearchIntentParserService', () => {
       expect(intent.state).toBe('Texas');
     });
   });
+
+  // ── Plural gender nouns and "IT" as an industry ───────────────────────────
+  describe('plural gender and the IT industry', () => {
+    it('"Show Hindu brides working in IT" → bride, Hindu, Software Engineer', () => {
+      const intent = parse('Show Hindu brides working in IT');
+      expect(intent.gender).toBe('bride');
+      expect(intent.religion).toBe('Hindu');
+      expect(intent.profession).toBe('Software Engineer');
+    });
+
+    it.each([
+      ['Show grooms in Texas', 'groom'],
+      ['Find girls from Chennai', 'bride'],
+      ['Show boys who are doctors', 'groom'],
+      ['Find women who love music', 'bride'],
+      ['Find men willing to relocate', 'groom'],
+      ['Show bridegrooms in Dallas', 'groom'],
+    ])('reads the plural in "%s" as %s', (query, gender) => {
+      expect(parse(query).gender).toBe(gender);
+    });
+
+    it('does not read "woman" or "women" as "man" / "men"', () => {
+      expect(parse('a woman in Texas').gender).toBe('bride');
+      expect(parse('women in Texas').gender).toBe('bride');
+    });
+
+    it.each([
+      'Find grooms in the IT sector',
+      'brides working in it',
+      'groom from an it company in Chennai',
+      'Show IT professionals',
+    ])('recognises the IT industry in "%s"', (query) => {
+      expect(parse(query).profession).toBe('Software Engineer');
+    });
+
+    it('leaves the pronoun "it" alone', () => {
+      expect(parse('Find a bride who loves it when family visits').profession).toBeUndefined();
+      expect(parse('someone who can make it work').profession).toBeUndefined();
+    });
+
+    it('does not trust casing in an all-caps query, only IT phrases', () => {
+      expect(parse('FIND A BRIDE WHO LIKES IT').profession).toBeUndefined();
+      expect(parse('FIND A BRIDE WORKING IN IT').profession).toBe('Software Engineer');
+    });
+
+    it('keeps an explicit profession over the IT industry', () => {
+      expect(parse('Show doctors working in IT').profession).toBe('Doctor');
+    });
+  });
 });

@@ -7,6 +7,8 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import { UserService } from './user.service';
 import { ResponseDto } from 'src/common/dto/response.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/common/guards/roles.guard';
+import { Roles } from 'src/common/decorators/roles.decorator';
 
 @Controller('User')
 @ApiTags('user')
@@ -31,8 +33,13 @@ export class UserController {
         }
     }
 
+    // Account management below is admin-only. These routes were open to any member (or, for
+    // new/:email, to anyone) and returned password hashes and verification codes, or let a
+    // member change any account's role, membership or delete it. No app screen calls them.
     @Get()
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
+    @ApiBearerAuth('JWT-auth')
     @ApiOperation({ summary: 'Get all users' })
     @ApiResponse({ status: 200, description: 'List of all users' })
     findAll() {
@@ -50,8 +57,19 @@ export class UserController {
         return this.userService.getUserRoleById(req.user.id);
     }
 
-    @Get(':id')
+    // Must stay above @Get(':id'), which would otherwise take "blocked" as an id.
+    @Get('blocked')
     @UseGuards(JwtAuthGuard)
+    @ApiBearerAuth('JWT-auth')
+    @ApiOperation({ summary: 'Members the caller has blocked (name and profile code only)' })
+    @ApiResponse({ status: 200, description: 'Blocked members, newest first' })
+    getBlockedUsers(@Request() req: any) {
+        return this.userService.getBlockedUsers(req.user.id);
+    }
+
+    @Get(':id')
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
     @ApiBearerAuth('JWT-auth')
     @ApiOperation({ summary: 'Get user by ID' })
     @ApiResponse({ status: 200, description: 'User found' })
@@ -61,6 +79,9 @@ export class UserController {
     }
 
     @Get('new/:email')
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
+    @ApiBearerAuth('JWT-auth')
     @ApiOperation({ summary: 'Get user by email ' })
     @ApiResponse({ status: 200, description: 'User found' })
     @ApiResponse({ status: 404, description: 'User not found' })
@@ -69,7 +90,8 @@ export class UserController {
     }
 
     @Patch(':id/membership')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
     @ApiBearerAuth('JWT-auth')
     @ApiOperation({ summary: 'Update user membership tier' })
     updateMembership(@Param('id') id: string, @Body('membership') membership: string) {
@@ -77,7 +99,8 @@ export class UserController {
     }
 
     @Patch(':id/role')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
     @ApiBearerAuth('JWT-auth')
     @ApiOperation({ summary: 'Update user role' })
     updateRole(@Param('id') id: string, @Body('role') role: string) {
@@ -85,7 +108,8 @@ export class UserController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
     @ApiBearerAuth('JWT-auth')
     @ApiOperation({ summary: 'Delete a user' })
     @ApiResponse({ status: 200, description: 'User deleted' })
@@ -127,6 +151,15 @@ export class UserController {
     @ApiResponse({ status: 201, description: 'User blocked' })
     blockUser(@Param('id') id: string, @Request() req: any) {
         return this.userService.blockUser(req.user.id, id);
+    }
+
+    @Delete(':id/block')
+    @UseGuards(JwtAuthGuard)
+    @ApiBearerAuth('JWT-auth')
+    @ApiOperation({ summary: 'Unblock a member the caller blocked' })
+    @ApiResponse({ status: 200, description: 'User unblocked' })
+    unblockUser(@Param('id') id: string, @Request() req: any) {
+        return this.userService.unblockUser(req.user.id, id);
     }
 
     @Post(':id/report')

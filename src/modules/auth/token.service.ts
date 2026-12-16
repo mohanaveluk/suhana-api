@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { RefreshToken } from '../user/entity/refresh-token.entity';
 import { User } from '../user/entity/user.entity';
 import { AccountRolesService } from '../account-roles/account-roles.service';
+import { accountMayUseApi } from 'src/shared/utils/account-state.util';
 
 
 @Injectable()
@@ -98,6 +99,11 @@ export class TokenService {
 
     if (new Date() > token.expiresAt) {
       throw new Error('Refresh token has expired');
+    }
+
+    // Same rule as JwtStrategy: no new access tokens for a deleted or switched-off account.
+    if (!token.user || !accountMayUseApi(token.user)) {
+      throw new Error('Account is no longer active');
     }
 
     const payload = {

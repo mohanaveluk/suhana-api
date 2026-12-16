@@ -261,4 +261,25 @@ describe('SearchQueryBuilderService', () => {
       expect(values).not.toContain('high school');
     });
   });
+
+  describe('blocks', () => {
+    const buildFor = (excludeUserId?: string) => {
+      const { qb, clauses, params } = makeQb();
+      const repo: any = { createQueryBuilder: () => qb };
+      builder.build(repo, {} as SearchIntent, { excludeUserId });
+      return { sql: clauses.join(' | '), params };
+    };
+
+    it('hides members either side has blocked from a signed-in searcher', () => {
+      const { sql, params } = buildFor('me');
+      expect(sql).toContain('user_blocks');
+      expect(sql).toContain('mb.blockedByUserId = :blockViewerId AND mb.blockedUserId = u.id');
+      expect(sql).toContain('mb.blockedUserId = :blockViewerId AND mb.blockedByUserId = u.id');
+      expect(params.blockViewerId).toBe('me');
+    });
+
+    it('adds no block filter without a searcher', () => {
+      expect(buildFor().sql).not.toContain('user_blocks');
+    });
+  });
 });

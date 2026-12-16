@@ -1,6 +1,12 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  blockedAccountIds,
+  isBlockedBetween,
+  notBlockedWithViewerSql,
+} from 'src/shared/utils/member-blocks.util';
+import { toSafeUser } from 'src/shared/utils/safe-user.util';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, SelectQueryBuilder } from 'typeorm';
+import { In, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { OnEvent } from '@nestjs/event-emitter';
 import Anthropic from '@anthropic-ai/sdk';
 import { HoroscopeCompatibilityReport, Match, Profile, User, UserSubscription } from '../user/entity';
@@ -16,6 +22,18 @@ import { AuditEventType } from '../audit/enums/audit-event-type.enum';
 import { match } from 'assert';
 
 type TextBlock = Anthropic.Messages.TextBlock;
+
+/** Display names for the keys `computeCompatibilityRules` returns. */
+const COMPATIBILITY_LABELS: Record<string, string> = {
+  education: 'Education',
+  location: 'Location',
+  familyValues: 'Family values',
+  religion: 'Religion',
+  motherTongue: 'Mother tongue',
+  ageGap: 'Age',
+  income: 'Income',
+  career: 'Career',
+};
 
 @Injectable()
 export class MatchesService {
@@ -130,7 +148,10 @@ export class MatchesService {
     return this.formatMatches(matchesWithRelations, interestStatusMap);
   }
 
-  /** Eligible opposite-gender candidates, excluding the requester. Unordered, unlimited. */
+  /**
+   * Eligible opposite-gender candidates, excluding the requester and anyone with
+   * an active block either way. Unordered, unlimited.
+   */
   private baseCandidateQuery(
     userId: string,
     gender: string,
@@ -143,7 +164,8 @@ export class MatchesService {
       .andWhere('p.status = :status', { status: 'active' })
       .andWhere('p.is_searchable = :isSearchable', { isSearchable: 1 })
       .andWhere('u.id != :userId', { userId })
-      .andWhere('u.is_active = :ustatus', { ustatus: 1 });
+      .andWhere('u.is_active = :ustatus', { ustatus: 1 })
+      .andWhere(notBlockedWithViewerSql('u.id'), { blockViewerId: userId });
   }
 
   /**
@@ -402,8 +424,12 @@ export class MatchesService {
   }
 
   async getMatches(userId: string) {
+    // Stored matches stay in the table after a block; leave those members out.
+    const blocked = await blockedAccountIds(this.matchRepo.manager, userId);
     const matches = await this.matchRepo.find({
-      where: { userId },
+      where: blocked.length
+        ? { userId, matchedUserId: Not(In(blocked)) }
+        : { userId },
       relations: [
         'matchedUser',
         'matchedUser.profile',
@@ -471,6 +497,44 @@ export class MatchesService {
       if (r.trustIndicator) map.set(r.userId, r.trustIndicator);
     }
     return map;
+  }
+
+  /**
+   * Rule-based compatibility between the caller and one member, by **profile** id.
+   * Uses the same deterministic rules `generateMatches` stores as `matchPercentage`;
+   * nothing is saved and no AI is called. For clients that only display the score
+   * (the mobile app). Unknown, inactive or blocked either way → the same 404.
+   */
+  async getCompatibilityWithProfile(userId: string, profileId: string) {
+    const [viewer, target] = await Promise.all([
+      this.userRepo.findOne({ where: { id: userId }, relations: ['profile'] }),
+      this.profileRepo.findOne({
+        where: { id: profileId, user: { is_active: 1 } },
+        relations: ['user'],
+      }),
+    ]);
+    if (!viewer?.profile) {
+      throw new NotFoundException('Create your profile to see compatibility.');
+    }
+    if (!target?.user) throw new NotFoundException('Profile not found');
+    if (target.user.id === userId) {
+      throw new BadRequestException('Choose another member to compare with.');
+    }
+    if (await isBlockedBetween(this.profileRepo.manager, userId, target.user.id)) {
+      throw new NotFoundException('Profile not found');
+    }
+
+    const { total, breakdown } = computeCompatibilityRules(viewer.profile, target);
+    return {
+      profileId: target.id,
+      matchPercentage: total,
+      breakdown: Object.entries(breakdown).map(([key, score]) => ({
+        key,
+        label: COMPATIBILITY_LABELS[key] ?? key,
+        score,
+      })),
+      badges: generateBadges(breakdown),
+    };
   }
 
   async getMatchesByUsers(userId: string, matchedUserId: string) {
@@ -866,9 +930,10 @@ export class MatchesService {
     }
   }
 
-  async getMatchById(id: string) {
+  /** The caller's own match only; another member's match id gets the same 404 as an unknown one. */
+  async getMatchById(id: string, userId: string) {
     const match = await this.matchRepo.findOne({
-      where: { id },
+      where: { id, userId },
       relations: [
         'matchedUser',
         'matchedUser.profile',
@@ -879,8 +944,12 @@ export class MatchesService {
     return this.formatMatch(match);
   }
 
-  async updateStatus(id: string, status: string, domain: string) {
-    const match = await this.matchRepo.findOne({ where: { id } });
+  /**
+   * Only the member who owns the match may change it. Without this check, anyone holding another
+   * member's match id could change it and, below, send an interest (and email) in that member's name.
+   */
+  async updateStatus(id: string, status: string, domain: string, userId: string) {
+    const match = await this.matchRepo.findOne({ where: { id, userId } });
     if (!match) throw new NotFoundException('Match not found');
 
     match.status = status;
@@ -915,7 +984,8 @@ export class MatchesService {
       );
     }
 
-    return response;
+    // `Match` loads both users eagerly; never return their account rows as stored.
+    return { ...response, user: toSafeUser(response.user), matchedUser: toSafeUser(response.matchedUser) };
   }
 
   private computeCompatibility(userProfile: Profile, candidate: Profile) {
@@ -1400,7 +1470,8 @@ export class MatchesService {
   ) {
     const profile = match.matchedUser?.profile;
     return {
-      user: match.matchedUser,
+      // Another member's account: strip email, verification code, temp_guid and other secrets.
+      user: toSafeUser(match.matchedUser),
       id: match.id,
       matchPercentage: match.matchPercentage,
       compatibilityBreakdown: match.compatibilityBreakdown,

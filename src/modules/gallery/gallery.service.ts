@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
   InternalServerErrorException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -18,6 +19,12 @@ import { User } from '../user/entity';
 import { ImageService } from '../image/image.service';
 import { ImageContext } from '../image/enums/image-context.enum';
 
+/** Who is changing a gallery: the signed-in account, and whether it is an admin. */
+export interface GalleryActor {
+  userId: string;
+  isAdmin: boolean;
+}
+
 @Injectable()
 export class GalleryService {
   constructor(
@@ -30,6 +37,21 @@ export class GalleryService {
   ) {}
 
   // ── Helpers ────────────────────────────────────────────────────────────────
+
+  /**
+   * Only the member who owns the profile (or an admin) may add to or delete from
+   * its gallery. Previously any signed-in member could do either for any profile.
+   */
+  private async assertCanManage(profileId: string, actor: GalleryActor): Promise<void> {
+    if (actor.isAdmin) return;
+    const owner = await this.userRepo.findOne({
+      where: { profile: { id: profileId } },
+      select: { id: true },
+    });
+    if (!owner || owner.id !== actor.userId) {
+      throw new ForbiddenException('You can only manage photos on your own profile.');
+    }
+  }
 
   private toItemDto(gallery: Gallery): GalleryItemDto {
     return {
@@ -96,8 +118,11 @@ export class GalleryService {
   async uploadGalleryVariantImage(
     profileId: string,
     file: Express.Multer.File,
-    uploadedBy: string,
+    actor: GalleryActor,
   ): Promise<GalleryResponseDto> {
+    // Outside the try: a 403 must not be re-wrapped as a 500 below.
+    await this.assertCanManage(profileId, actor);
+    const uploadedBy = actor.userId;
     try {
       // Validate file presence
       if (!file) {
@@ -219,7 +244,7 @@ export class GalleryService {
 
   // ── Soft Delete ────────────────────────────────────────────────────────────
 
-  async deleteGalleryImage(id: string): Promise<GalleryDeleteResponseDto> {
+  async deleteGalleryImage(id: string, actor: GalleryActor): Promise<GalleryDeleteResponseDto> {
     try {
       const gallery = await this.galleryRepo.findOne({
         where: { id, isDeleted: false },
@@ -228,6 +253,7 @@ export class GalleryService {
       if (!gallery) {
         throw new NotFoundException(`Gallery image not found with id: ${id}`);
       }
+      await this.assertCanManage(gallery.profileId, actor);
 
       gallery.isDeleted = true;
       gallery.deletedAt = new Date();
@@ -238,7 +264,7 @@ export class GalleryService {
         message: 'Gallery image deleted successfully',
       };
     } catch (err) {
-      if (err instanceof NotFoundException) throw err;
+      if (err instanceof NotFoundException || err instanceof ForbiddenException) throw err;
       throw new InternalServerErrorException(
         `Failed to delete gallery image: ${err instanceof Error ? err.message : 'Unknown error'}`,
       );

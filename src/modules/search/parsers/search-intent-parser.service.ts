@@ -58,6 +58,8 @@ export class SearchIntentParserService {
     this.extractLanguagesExact(normalised, intent, matchedFacets, claimed);
 
     this.extractProfessionFuzzy(normalised, intent, matchedFacets, corrections, claimed);
+    // After fuzzy profession: "doctors" (plural) is only found there and must win.
+    this.extractItIndustry(query, normalised, intent, matchedFacets, claimed);
     this.extractEducationFuzzy(normalised, intent, matchedFacets, corrections, claimed);
     this.extractLocationFuzzy(normalised, intent, matchedFacets, corrections, claimed);
     this.extractLanguagesFuzzy(normalised, intent, matchedFacets, corrections, claimed);
@@ -110,6 +112,31 @@ export class SearchIntentParserService {
 
     intent.profession = hit.canonical;
     this.claim(claimed, hit.matched);
+    facets.push(IntentFacet.PROFESSION);
+  }
+
+  /**
+   * "IT" as in the industry. Lower-casing turns it into the pronoun "it" (a stop
+   * word), so it is recognised either from the original casing ("working in IT")
+   * or from phrases that only make sense for the industry ("it sector", "it
+   * company"). An all-caps query can't tell the two apart from casing alone, so
+   * there only the phrases count.
+   */
+  private extractItIndustry(
+    rawQuery: string, text: string, intent: SearchIntent, facets: string[], claimed: Set<string>,
+  ): void {
+    if (intent.profession) return;
+
+    const upperCaseIt = rawQuery !== rawQuery.toUpperCase() && /(?<![A-Za-z])IT(?![A-Za-z])/.test(rawQuery);
+    const itPhrase =
+      /(?<![a-z])it (?:sector|industry|field|domain|company|companies|firm|firms|services|professional|professionals|job|jobs|background|employee|employees|engineer|engineers)(?![a-z])/.test(text)
+      || /(?<![a-z])(?:working|works|work|employed|job|jobs|career|careers) in (?:the )?it(?= *$| (?:sector|industry|field|domain|company|companies|and|or|with|from|in|at|who|near)(?![a-z]))/.test(text);
+    if (!upperCaseIt && !itPhrase) return;
+
+    // "Software Engineer" is the dictionary's IT entry: its aliases (software,
+    // developer, it professional, architect…) are what the query builder matches.
+    intent.profession = 'Software Engineer';
+    claimed.add('it');
     facets.push(IntentFacet.PROFESSION);
   }
 
@@ -366,9 +393,14 @@ export class SearchIntentParserService {
   }
 
   private extractGender(text: string, intent: SearchIntent): void {
-    // Only trust an explicit noun ("bride", "groom", "girl", "boy"). Pronouns
-    // are too weak a signal — "someone who values her family" is not a gender filter.
-    const strong = ['bride', 'groom', 'girl', 'boy', 'woman', 'man', 'female', 'male'];
+    // Only trust an explicit noun ("bride", "groom", "girl", "boy"), singular or
+    // plural — "Show Hindu brides" is as clear as "a Hindu bride". Pronouns are
+    // too weak a signal: "someone who values her family" is not a gender filter.
+    const strong = [
+      'bride', 'brides', 'groom', 'grooms', 'bridegroom', 'bridegrooms',
+      'girl', 'girls', 'boy', 'boys', 'woman', 'women', 'man', 'men',
+      'female', 'females', 'male', 'males', 'lady', 'ladies',
+    ];
     for (const token of strong) {
       if (new RegExp(`(?<![a-z])${token}(?![a-z])`).test(text)) {
         intent.gender = this.synonyms.canonicalise('gender', token) ?? undefined;

@@ -7,6 +7,10 @@ import {
   ApiParam, ApiQuery,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/common/guards/roles.guard';
+import { Roles } from 'src/common/decorators/roles.decorator';
+
+const isAdmin = (req: any) => req.user?.role === 'admin';
 import { EmailHistoryService } from './email-history.service';
 import { CreateEmailHistoryDto } from './dto/create-email-history.dto';
 
@@ -17,8 +21,13 @@ export class EmailHistoryController {
 
   // ─── Public / internal ────────────────────────────────────────────────────
 
+  // Admin-only: it was open to anyone and let them put any HTML into any member's inbox.
+  // The API records its own emails through the service, not this route.
   @Post()
-  @ApiOperation({ summary: 'Create email history record (internal use)' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Create email history record (admin only)' })
   @ApiResponse({ status: 201, description: 'Record created' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   create(@Body() dto: CreateEmailHistoryDto) {
@@ -111,8 +120,9 @@ export class EmailHistoryController {
   getConversation(
     @Query('user1Id') user1Id: string,
     @Query('user2Id') user2Id: string,
+    @Request() req: any,
   ) {
-    return this.emailHistoryService.getConversation(user1Id, user2Id);
+    return this.emailHistoryService.getConversation(user1Id, user2Id, req.user.id, isAdmin(req));
   }
 
   @Get(':id')
@@ -122,8 +132,8 @@ export class EmailHistoryController {
   @ApiParam({ name: 'id', type: String })
   @ApiResponse({ status: 200, description: 'Record found' })
   @ApiResponse({ status: 404, description: 'Not found' })
-  findById(@Param('id') id: string) { //ParseIntPipe
-    return this.emailHistoryService.findByGuid(id);
+  findById(@Param('id') id: string, @Request() req: any) {
+    return this.emailHistoryService.findByGuid(id, req.user.id, isAdmin(req));
   }
 
   // ─── Mark read / opened ───────────────────────────────────────────────────
@@ -135,8 +145,8 @@ export class EmailHistoryController {
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Marked as read' })
   @ApiResponse({ status: 404, description: 'Not found' })
-  markRead(@Param('id', ParseIntPipe) id: number) {
-    return this.emailHistoryService.markAsRead(id);
+  markRead(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.emailHistoryService.markAsRead(id, req.user.id);
   }
 
   @Put('/read-all')
@@ -157,7 +167,7 @@ export class EmailHistoryController {
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Marked as opened' })
   @ApiResponse({ status: 404, description: 'Not found' })
-  markOpened(@Param('id', ParseIntPipe) id: number) {
-    return this.emailHistoryService.markAsOpened(id);
+  markOpened(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.emailHistoryService.markAsOpened(id, req.user.id);
   }
 }

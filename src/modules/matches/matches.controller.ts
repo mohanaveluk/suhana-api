@@ -43,11 +43,25 @@ export class MatchesController {
     return this.matchesService.getAIMatchesByUsers(req.user.id, matchUserId);
   }
 
+  // Declared before ':id' so "compatibility" isn't captured as a match id.
+  @Get('compatibility/:profileId')
+  @ApiOperation({
+    summary: 'Rule-based compatibility with one member',
+    description:
+      'Takes a **profile** id. Overall percentage, per-factor scores and badges from the same rules ' +
+      'used for generated matches. Nothing is stored and no AI is called. ' +
+      '404 when the member is unknown, inactive or blocked either way.',
+  })
+  @ApiResponse({ status: 200, description: '{ profileId, matchPercentage, breakdown: [{ key, label, score }], badges }' })
+  getCompatibility(@Request() req: any, @Param('profileId') profileId: string) {
+    return this.matchesService.getCompatibilityWithProfile(req.user.id, profileId);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get match by ID' })
   @ApiResponse({ status: 200, description: 'Match details' })
-  getMatchById(@Param('id') id: string) {
-    return this.matchesService.getMatchById(id);
+  getMatchById(@Request() req: any, @Param('id') id: string) {
+    return this.matchesService.getMatchById(id, req.user.id);
   }
 
   @Patch(':id/status')
@@ -55,6 +69,6 @@ export class MatchesController {
   @ApiResponse({ status: 200, description: 'Status updated' })
   updateStatus(@Param('id') id: string, @Body() dto: UpdateMatchStatusDto, @Request() req: any) {
     const domain = `${req.get('origin')}`; 
-    return this.matchesService.updateStatus(id, dto.status, domain);
+    return this.matchesService.updateStatus(id, dto.status, domain, req.user.id);
   }
 }

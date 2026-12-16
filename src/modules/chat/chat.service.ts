@@ -1,3 +1,4 @@
+import { blockedAccountIds, isBlockedBetween } from 'src/shared/utils/member-blocks.util';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -32,10 +33,14 @@ export class ChatService {
       .orderBy('c.createdAt', 'DESC')
       .getMany();
 
+    // Conversations with a member either side has blocked are hidden from both.
+    const blocked = new Set(await blockedAccountIds(this.convRepo.manager, userId));
+    const visible = convos.filter((c) => !blocked.has(c.participantOneId === userId ? c.participantTwoId : c.participantOneId));
+
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
 
     const result = await Promise.all(
-      convos.map(async (c) => {
+      visible.map(async (c) => {
         const partnerId = c.participantOneId === userId ? c.participantTwoId : c.participantOneId;
 
         const [lastMessage, partner] = await Promise.all([
@@ -64,9 +69,35 @@ export class ChatService {
     return result;
   }
 
-  async getMessages(conversationId: string) {
+  /**
+   * Loads a conversation the caller takes part in. Every `/chat/conversations/:id/*` route goes
+   * through this: before it, any signed-in member holding a conversation id could read its
+   * messages, post into it, mark it read or set typing. Someone else's conversation gets the same
+   * 404 as an unknown id.
+   */
+  async requireParticipant(conversationId: string, userId: string): Promise<Conversation> {
     const convo = await this.convRepo.findOne({ where: { id: conversationId } });
-    if (!convo) throw new NotFoundException('Conversation not found');
+    if (!convo || (convo.participantOneId !== userId && convo.participantTwoId !== userId)) {
+      throw new NotFoundException('Conversation not found');
+    }
+    return convo;
+  }
+
+  /**
+   * [requireParticipant] plus: neither member has blocked the other. Used before anything is sent
+   * (text, attachment upload). Reading the history stays allowed.
+   */
+  async requireCanMessage(conversationId: string, userId: string): Promise<Conversation> {
+    const convo = await this.requireParticipant(conversationId, userId);
+    const partnerId = convo.participantOneId === userId ? convo.participantTwoId : convo.participantOneId;
+    if (await isBlockedBetween(this.convRepo.manager, userId, partnerId)) {
+      throw new ForbiddenException("You can't message this member.");
+    }
+    return convo;
+  }
+
+  async getMessages(conversationId: string, userId: string) {
+    await this.requireParticipant(conversationId, userId);
 
     return this.msgRepo.find({
       where: { conversationId },
@@ -75,6 +106,9 @@ export class ChatService {
   }
 
   async startConversation(userId: string, receiverId: string) {
+    if (await isBlockedBetween(this.convRepo.manager, userId, receiverId)) {
+      throw new ForbiddenException("You can't message this member.");
+    }
     return this.startConversationByProfiles(userId, receiverId);
   }
 
@@ -102,8 +136,7 @@ export class ChatService {
   }
 
   async sendMessage(conversationId: string, senderId: string, content: string, type = 'text') {
-    const convo = await this.convRepo.findOne({ where: { id: conversationId } });
-    if (!convo) throw new NotFoundException('Conversation not found');
+    const convo = await this.requireCanMessage(conversationId, senderId);
 
     const receiverId = convo.participantOneId === senderId ? convo.participantTwoId : convo.participantOneId;
 
@@ -122,6 +155,7 @@ export class ChatService {
   }
 
   async markAsRead(conversationId: string, userId: string) {
+    await this.requireParticipant(conversationId, userId);
 
     await this.msgRepo
       .createQueryBuilder()
@@ -140,8 +174,7 @@ export class ChatService {
   }
 
   async sendAttachment(conversationId: string, senderId: string, fileUrl: string) {
-    const convo = await this.convRepo.findOne({ where: { id: conversationId } });
-    if (!convo) throw new NotFoundException('Conversation not found');
+    const convo = await this.requireCanMessage(conversationId, senderId);
 
     const receiverId = convo.participantOneId === senderId ? convo.participantTwoId : convo.participantOneId;
 
@@ -162,8 +195,7 @@ export class ChatService {
   }
 
   async setTyping(conversationId: string, userId: string, isTyping: boolean) {
-    const convo = await this.convRepo.findOne({ where: { id: conversationId } });
-    if (!convo) throw new NotFoundException('Conversation not found');
+    await this.requireParticipant(conversationId, userId);
 
     if (isTyping) {
       this.typingState.set(conversationId, { userId, expiresAt: Date.now() + 5000 });
@@ -174,7 +206,8 @@ export class ChatService {
     return { conversationId, userId, isTyping };
   }
 
-  getTyping(conversationId: string, requestUserId: string) {
+  async getTyping(conversationId: string, requestUserId: string) {
+    await this.requireParticipant(conversationId, requestUserId);
     const state = this.typingState.get(conversationId);
 
     if (!state || Date.now() > state.expiresAt) {
@@ -190,6 +223,7 @@ export class ChatService {
   }
 
   async deleteMessage(conversationId: string, messageId: string, userId: string) {
+    await this.requireParticipant(conversationId, userId);
     const message = await this.msgRepo.findOne({ where: { id: messageId, conversationId } });
     if (!message) throw new NotFoundException('Message not found');
     if (message.senderId !== userId) throw new ForbiddenException('Cannot delete another user\'s message');
