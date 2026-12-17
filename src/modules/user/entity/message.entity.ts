@@ -33,6 +33,26 @@ export class Message {
   @Column({ default: false })
   isRead: boolean;
 
+  /** Deleted for everyone: the row is kept, but clients get no content (soft delete). */
+  @Column({ type: 'datetime', nullable: true, default: null })
+  deletedAt: Date | null;
+
+  /** "Delete for me" by the sender: hidden from the sender only. */
+  @Column({ default: false })
+  deletedForSender: boolean;
+
+  /** "Delete for me" by the receiver: hidden from the receiver only. */
+  @Column({ default: false })
+  deletedForReceiver: boolean;
+
+  /** The message this one replies to (same conversation). */
+  @Column({ type: 'varchar', length: 36, nullable: true, default: null })
+  replyToId: string | null;
+
+  /** Copied from another conversation with "Forward". */
+  @Column({ default: false })
+  isForwarded: boolean;
+
   @CreateDateColumn()
   timestamp: Date;
 }

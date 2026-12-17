@@ -125,6 +125,8 @@ export class MemberInteractionsService {
           .andWhere(notBlocked('v.visitorUserId'), { blocked }).getCount(),
         this.messageRepo.createQueryBuilder('m')
           .where('m.receiverId = :userId', { userId }).andWhere('m.isRead = :r', { r: false })
+          // Deleted messages (for everyone, or by the receiver for themself) don't count as new.
+          .andWhere('m.deletedAt IS NULL').andWhere('m.deletedForReceiver = 0')
           .andWhere(notBlocked('m.senderId'), { blocked }).getCount(),
       ]);
 
@@ -275,10 +277,11 @@ export class MemberInteractionsService {
       const threads: { senderId: string; unread: string | number; lastAt: Date | string }[] = await this.messageRepo
         .createQueryBuilder('m')
         .select('m.senderId', 'senderId')
-        .addSelect('SUM(CASE WHEN m.isRead = 0 THEN 1 ELSE 0 END)', 'unread')
+        .addSelect('SUM(CASE WHEN m.isRead = 0 AND m.deletedAt IS NULL THEN 1 ELSE 0 END)', 'unread')
         .addSelect('MAX(m.timestamp)', 'lastAt')
         .where('m.receiverId = :userId', { userId })
         .andWhere("m.type <> 'system'")
+        .andWhere('m.deletedForReceiver = 0')
         .groupBy('m.senderId')
         .orderBy('lastAt', 'DESC')
         .limit(SOURCE_LIMIT)

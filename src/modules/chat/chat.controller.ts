@@ -32,7 +32,9 @@ import { ResponseDto } from 'src/common/dto/response.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { CloudStorageService } from 'src/common/services/cloud-storage.service';
 import { ChatService } from './chat.service';
-import { SendMessageDto, StartConversationDto, TypingDto } from './dto/chat.dto';
+import {
+    DeleteMessagesDto, DeleteScope, ForwardMessagesDto, SendMessageDto, StartConversationDto, TypingDto,
+} from './dto/chat.dto';
 
 
 @ApiTags('chat')
@@ -71,7 +73,7 @@ export class ChatController {
     @ApiOperation({ summary: 'Send a message in a conversation' })
     @ApiResponse({ status: 201, description: 'Message sent' })
     sendMessage(@Param('id') id: string, @Request() req: any, @Body() dto: SendMessageDto) {
-        return this.chatService.sendMessage(id, req.user.id, dto.content, dto.type);
+        return this.chatService.sendMessage(id, req.user.id, dto.content, dto.type, dto.replyToId);
     }
 
     @Patch('conversations/:id/read')
@@ -83,20 +85,31 @@ export class ChatController {
     @Post('conversations/:id/attachments')
     @ApiOperation({ summary: 'Send a file attachment in a conversation' })
     @ApiConsumes('multipart/form-data')
-    @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
+    @ApiBody({
+        schema: {
+            type: 'object',
+            properties: {
+                file: { type: 'string', format: 'binary' },
+                replyToId: { type: 'string', description: 'Optional: message being replied to' },
+            },
+        },
+    })
     @ApiResponse({ status: 201, description: 'Attachment sent' })
     @UseInterceptors(FileInterceptor('file', { storage: memoryStorage() }))
     async sendAttachment(
         @Param('id') id: string,
         @Request() req: any,
         @UploadedFile() file: Express.Multer.File,
+        @Body('replyToId') replyToId?: string,
     ) {
         if (!file) throw new BadRequestException('No file provided');
         // Check membership before uploading, so outsiders can't store files in the bucket.
         await this.chatService.requireCanMessage(id, req.user.id);
+        const reply = typeof replyToId === 'string' && replyToId ? replyToId : undefined;
+        await this.chatService.checkReplyTarget(id, reply);
         await this.cloudStorageService.isFileValid(file);
         const url = await this.cloudStorageService.uploadFile(file, 'chat-attachments');
-        return this.chatService.sendAttachment(id, req.user.id, url);
+        return this.chatService.sendAttachment(id, req.user.id, url, reply);
     }
 
     @Get('conversations/:id/typing')
@@ -114,11 +127,37 @@ export class ChatController {
     }
 
     @Delete('conversations/:id/messages/:messageId')
-    @ApiOperation({ summary: 'Delete a message (sender only)' })
+    @ApiOperation({
+        summary: 'Delete a message (soft delete)',
+        description: 'for=everyone (default): sender only, within an hour of sending. for=me: hides it from the caller only.',
+    })
+    @ApiQuery({ name: 'for', required: false, enum: ['everyone', 'me'] })
     @ApiResponse({ status: 200, description: 'Message deleted' })
-    @ApiResponse({ status: 403, description: 'Cannot delete another user\'s message' })
-    deleteMessage(@Param('id') id: string, @Param('messageId') messageId: string, @Request() req: any) {
-        return this.chatService.deleteMessage(id, messageId, req.user.id);
+    @ApiResponse({ status: 403, description: 'Not the sender, or too late to delete for everyone' })
+    deleteMessage(
+        @Param('id') id: string,
+        @Param('messageId') messageId: string,
+        @Request() req: any,
+        @Query('for') scope?: string,
+    ) {
+        if (scope !== undefined && scope !== 'me' && scope !== 'everyone') {
+            throw new BadRequestException("for must be 'me' or 'everyone'");
+        }
+        return this.chatService.deleteMessage(id, messageId, req.user.id, (scope ?? 'everyone') as DeleteScope);
+    }
+
+    @Post('conversations/:id/messages/delete')
+    @ApiOperation({ summary: 'Delete several messages at once (soft delete)' })
+    @ApiResponse({ status: 201, description: 'Messages deleted' })
+    deleteMessages(@Param('id') id: string, @Request() req: any, @Body() dto: DeleteMessagesDto) {
+        return this.chatService.deleteMessages(id, dto.messageIds, req.user.id, dto.for);
+    }
+
+    @Post('messages/forward')
+    @ApiOperation({ summary: 'Forward messages to other conversations' })
+    @ApiResponse({ status: 201, description: 'Messages forwarded' })
+    forwardMessages(@Request() req: any, @Body() dto: ForwardMessagesDto) {
+        return this.chatService.forwardMessages(req.user.id, dto.messageIds, dto.conversationIds);
     }
 
     @Get('icebreakers')
