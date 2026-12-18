@@ -1,3 +1,4 @@
+import { MEMBERSHIP_TIERS } from 'src/shared/membership/membership-tiers';
 import {
   Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn,
   ManyToOne, JoinColumn,
@@ -24,7 +25,7 @@ export class UserSubscription {
   @JoinColumn({ name: 'planId' })
   plan: PremiumPlan;
 
-  @Column({ type: 'enum', enum: ['free', 'silver', 'gold', 'platinum'] })
+  @Column({ type: 'enum', enum: MEMBERSHIP_TIERS })
   tier: string;
 
   @Column({ type: 'enum', enum: ['active', 'expired', 'cancelled'], default: 'active' })
@@ -35,6 +36,10 @@ export class UserSubscription {
 
   @Column({ type: 'date', nullable: true })
   endDate: Date;
+
+  /** 'purchase' (bought or granted by an admin) or 'launch' (the free-launch Signature offer). */
+  @Column({ type: 'varchar', length: 16, default: 'purchase' })
+  source: string;
 
   @CreateDateColumn()
   createdAt: Date;

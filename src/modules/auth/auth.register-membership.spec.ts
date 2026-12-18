@@ -4,7 +4,7 @@ jest.mock('nanoid', () => ({ nanoid: () => 'id', customAlphabet: () => () => 'id
 import { AuthService } from './auth.service';
 
 /** Just enough collaborators for AuthService.register. */
-function setup({ unverified = null as any, grantFails = false, existing = null as any, roles = ['PROVIDER'] as string[] } = {}) {
+function setup({ unverified = null as any, grantFails = false, existing = null as any, roles = ['PROVIDER'] as string[], tier = 'signature' } = {}) {
   const role = { id: 2, name: 'registered' };
   const userRepo: any = {
     findOne: jest.fn(async ({ where }: any) =>
@@ -19,7 +19,8 @@ function setup({ unverified = null as any, grantFails = false, existing = null a
   const logger: any = { error: jest.fn(), debug: jest.fn(), log: jest.fn(), warn: jest.fn() };
   const accountRoles: any = { grant: jest.fn(), rolesOf: jest.fn(async () => roles) };
   const premium: any = {
-    grantLaunchMembership: grantFails
+    defaultTier: jest.fn(() => tier),
+    grantDefaultMembership: grantFails
       ? jest.fn().mockRejectedValue(new Error('db down'))
       : jest.fn().mockResolvedValue({ id: 'sub-1' }),
   };
@@ -37,35 +38,35 @@ const dto: any = {
   gender: 'bride', mobile: '', timezone: 'Asia/Kolkata',
 };
 
-describe('AuthService.register — launch Gold membership', () => {
-  it('a new member is saved as Gold and gets a Gold subscription row', async () => {
+describe('AuthService.register — starting membership (DEFAULT_MEMBERSHIP_TIER)', () => {
+  it('a new member starts on the default tier (Signature at launch) with a subscription row', async () => {
     const { svc, userRepo, premium } = setup();
     const res: any = await svc.register({ ...dto }, 'aurora.test');
-    expect(userRepo.save.mock.calls[0][0].membership).toBe('gold');
-    expect(premium.grantLaunchMembership).toHaveBeenCalledWith(userRepo.save.mock.calls[0][0].id);
-    expect(res.user.membership).toBe('gold');
+    expect(userRepo.save.mock.calls[0][0].membership).toBe('signature');
+    expect(premium.grantDefaultMembership).toHaveBeenCalledWith(userRepo.save.mock.calls[0][0].id);
+    expect(res.user.membership).toBe('signature');
   });
 
-  it('registering again with an unverified email also ends up Gold', async () => {
+  it('registering again with an unverified email also gets the default tier', async () => {
     const unverified = { id: 'u-old', email: dto.email, membership: 'platinum' };
     const { svc, userRepo, premium } = setup({ unverified });
     await svc.register({ ...dto }, 'aurora.test');
-    expect(userRepo.save.mock.calls[0][0].membership).toBe('gold');
-    expect(premium.grantLaunchMembership).toHaveBeenCalledWith('u-old');
+    expect(userRepo.save.mock.calls[0][0].membership).toBe('signature');
+    expect(premium.grantDefaultMembership).toHaveBeenCalledWith('u-old');
   });
 
-  it('a business account joining as a member also gets Gold', async () => {
+  it('a business account joining as a member also gets the default tier', async () => {
     const existing = { id: 'u-biz', is_email_verified: true, first_name: 'Ravi', last_name: 'K', temp_guid: 'g' };
     const { svc, premium } = setup({ existing });
     await svc.joinAsMember('u-biz', { gender: 'groom' } as any);
-    expect(premium.grantLaunchMembership).toHaveBeenCalledWith('u-biz');
+    expect(premium.grantDefaultMembership).toHaveBeenCalledWith('u-biz');
   });
 
   it('already a member: join changes nothing, no subscription added', async () => {
     const existing = { id: 'u-mem', is_email_verified: true, temp_guid: 'g' };
     const { svc, premium } = setup({ existing, roles: ['MEMBER'] });
     await svc.joinAsMember('u-mem', { gender: 'groom' } as any);
-    expect(premium.grantLaunchMembership).not.toHaveBeenCalled();
+    expect(premium.grantDefaultMembership).not.toHaveBeenCalled();
   });
 
   it('a failed subscription write during join is logged, join still succeeds', async () => {
@@ -74,6 +75,14 @@ describe('AuthService.register — launch Gold membership', () => {
     const res = await svc.joinAsMember('u-biz', { gender: 'groom' } as any);
     expect(res.tempGuid).toBe('g');
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Launch membership'), 'AuthService');
+  });
+
+  it('paid mode: DEFAULT_MEMBERSHIP_TIER=essential → a new member starts on Essential', async () => {
+    const { svc, userRepo, premium } = setup({ tier: 'essential' });
+    const res: any = await svc.register({ ...dto }, 'aurora.test');
+    expect(userRepo.save.mock.calls[0][0].membership).toBe('essential');
+    expect(premium.grantDefaultMembership).toHaveBeenCalledWith(userRepo.save.mock.calls[0][0].id);
+    expect(res.user.membership).toBe('essential');
   });
 
   it('a failed subscription write is logged and never fails registration', async () => {

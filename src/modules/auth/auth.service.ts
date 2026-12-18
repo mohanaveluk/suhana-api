@@ -43,7 +43,7 @@ import { OtpDeliveryService } from 'src/shared/otp/otp-delivery.service';
 import { OTP_MAX_ATTEMPTS, OTP_RESEND_MAX, OTP_RESEND_WINDOW_MINUTES, generateOtp, otpTtlMinutes } from 'src/shared/otp/otp-policy';
 import { isWallClockPast, resolveUserZone, wallClockAfterMinutes } from 'src/shared/utils/user-time.util';
 import { AccountRolesService } from '../account-roles/account-roles.service';
-import { LAUNCH_MEMBERSHIP_TIER, PremiumService } from '../premium/premium.service';
+import { PremiumService } from '../premium/premium.service';
 import { AccountRole, AccountRoleSource, AppTarget } from '../account-roles/account-role.enum';
 import { JoinAsMemberDto } from './dto/join-as-member.dto';
 
@@ -124,7 +124,7 @@ export class AuthService {
         unverifiedUser.is_email_verified = false;
         unverifiedUser.is_active = 0;
         unverifiedUser.temp_guid = uuidv4();
-        unverifiedUser.membership = LAUNCH_MEMBERSHIP_TIER;
+        unverifiedUser.membership = this.premiumService.defaultTier();
       }
 
       const profile = this.profileRepo.create({
@@ -161,8 +161,8 @@ export class AuthService {
         is_active: 0,
         temp_guid: uuidv4(),
         timezone: registerDto.timezone,
-        // Launch offer: every new member is Gold until paid plans roll out.
-        membership: LAUNCH_MEMBERSHIP_TIER,
+        // DEFAULT_MEMBERSHIP_TIER: Signature during the free launch, Essential once paid.
+        membership: this.premiumService.defaultTier(),
         profile
       }));
 
@@ -1142,19 +1142,19 @@ export class AuthService {
     user.updated_at = new Date();
     await this.userRepository.save(user);
     await this.accountRoles.grant(userId, AccountRole.MEMBER, AccountRoleSource.MEMBER_JOIN, userId);
-    // A business account becoming a member gets the same launch Gold as a new registration.
+    // A business account becoming a member starts on the same tier as a new registration.
     await this.grantLaunchMembership(userId);
     return { roles: await this.accountRoles.rolesOf(userId), tempGuid: user.temp_guid };
   }
 
   /**
-   * Launch offer (Gold until paid plans roll out): an active user_subscriptions row plus
+   * The starting membership (DEFAULT_MEMBERSHIP_TIER): an active user_subscriptions row plus
    * user.membership, via PremiumService. Kept if the member already has an active subscription.
    * A failure is logged and never fails the registration or join.
    */
   private async grantLaunchMembership(userId: string): Promise<void> {
     try {
-      await this.premiumService.grantLaunchMembership(userId);
+      await this.premiumService.grantDefaultMembership(userId);
     } catch (err) {
       this.logger.error(
         `Launch membership for ${userId} failed: ${err instanceof Error ? err.message : String(err)}`,

@@ -8,8 +8,7 @@ export enum ProfileStatus {
 }
 
 export enum Membership {
-  FREE = 'free', 
-  SILVER = 'silver', 
-  GOLD = 'gold', 
-  PLATINUM = 'platinum'
+  ESSENTIAL = 'essential',
+  SIGNATURE = 'signature',
+  PRESTIGE = 'prestige',
 }

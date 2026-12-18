@@ -24,6 +24,7 @@ import { match } from 'assert';
 import { HoroscopeMatchResult, HoroscopeService } from '../horoscope/horoscope.service';
 import { MatchHoroscopeDto, PersonDetailsDto } from '../horoscope/dto/match-horoscope.dto';
 import { AiProviderName, AiTextService } from 'src/shared/ai/ai-text.service';
+import { MembershipTier, PREMIUM_TIERS, PREMIUM_TIERS_TEXT, TIER_LABELS } from 'src/shared/membership/membership-tiers';
 
 type TextBlock = Anthropic.Messages.TextBlock;
 
@@ -75,9 +76,9 @@ const HOROSCOPE_MODEL_ENV: Record<AiProviderName, string> = {
 @Injectable()
 export class MatchesService {
   private readonly MAX_CANDIDATES = 4; // Max profiles to consider when generating matches
-  private PREMIUM_TIERS = new Set(['gold', 'platinum']);
+  private PREMIUM_TIERS = PREMIUM_TIERS;
   private FEATURE_GATE_MSG =
-    'AI-powered compatibility report is available for Gold and Platinum members only. ' +
+    `AI-powered compatibility report is available for ${PREMIUM_TIERS_TEXT} members only. ` +
     'Please upgrade your membership to access this feature.';
 
   constructor(
@@ -837,7 +838,7 @@ export class MatchesService {
     // Active + premium tier, but endDate has lapsed (data integrity safety net)
     if (subscription.endDate && subscription.endDate < new Date()) {
       throw new ForbiddenException(
-        `Your ${subscription.tier} membership expired on ` +
+        `Your ${TIER_LABELS[subscription.tier as MembershipTier] ?? subscription.tier} membership expired on ` +
           `${subscription.endDate.toDateString()}. ` +
           `Please renew to access AI-powered compatibility reports.`,
       );

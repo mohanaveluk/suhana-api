@@ -425,7 +425,7 @@ export class SearchIntentParserService {
 
   /** Matrimony-specific intents that map to platform state rather than profile fields. */
   private extractAdvancedIntents(text: string, intent: SearchIntent): void {
-    if (/premium member|premium|gold member|platinum member|paid member/.test(text)) {
+    if (/premium member|premium|signature member|prestige member|gold member|platinum member|paid member/.test(text)) {
       intent.premiumOnly = true;
     }
     if (/verified member|verified profile|verified|genuine profile/.test(text)) {

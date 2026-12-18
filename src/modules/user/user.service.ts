@@ -8,7 +8,7 @@ import { In, Repository } from 'typeorm';
 import { UserRepository } from './user.repository';
 import { User, UserBlock, UserReport } from './entity';
 import { RoleEntity } from './entity/roles.entity';
-import { Membership } from './enums/profile-status.enum';
+import { PREMIUM_TIERS, PREMIUM_TIERS_TEXT, normalizeTier } from 'src/shared/membership/membership-tiers';
 import { EncryptionService } from 'src/shared/services/encryption.service';
 
 /** Fields that must never leave the API, even in admin responses. */
@@ -99,8 +99,11 @@ export class UserService {
   }
 
   async updateMembership(id: string, membership: string) {
+    // Legacy names (gold, platinum…) are still accepted and stored as the current ones.
+    const tier = normalizeTier(membership);
+    if (!tier) throw new BadRequestException('membership must be essential, signature or prestige');
     const user = await this.loadUser(id);
-    user.membership = membership;
+    user.membership = tier;
     return withoutSecrets(await this.userRepo.save(user));
   }
 
@@ -135,8 +138,8 @@ export class UserService {
     const loggedUser = await this.userRepo.findOne({ where: { id: userId } });
     if (!loggedUser) throw new NotFoundException('User not found');
 
-    if (loggedUser.membership != Membership.PLATINUM && loggedUser.membership != Membership.GOLD) {
-      throw new ConflictException("Phone number available for gold and platinum  members only");
+    if (!PREMIUM_TIERS.has(loggedUser.membership)) {
+      throw new ConflictException(`Phone number available for ${PREMIUM_TIERS_TEXT} members only`);
     }
 
     const user = await this.userRepo.findOne({ where: { id: targetUserId }, select: ['id', 'mobile'] });

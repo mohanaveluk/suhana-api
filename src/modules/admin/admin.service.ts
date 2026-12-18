@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PREMIUM_TIERS } from 'src/shared/membership/membership-tiers';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Match, Profile, User } from '../user/entity';
@@ -21,7 +22,7 @@ export class AdminService {
     const blockedProfiles = await this.profileRepo.count({ where: { status: 'blocked' } });
     const premiumUsers = await this.userRepo
       .createQueryBuilder('u')
-      .where('u.membership != :free', { free: 'free' })
+      .where('u.membership IN (:...paid)', { paid: [...PREMIUM_TIERS] })
       .getCount();
 
     const today = new Date();
