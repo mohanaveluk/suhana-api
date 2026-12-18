@@ -225,6 +225,10 @@ NODE_ENV, PORT
 DB_HOST, DB_PORT, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_MIGRATIONS_RUN
 JWT_SECRET, JWT_EXPIRES_IN
 CLAUDE_API_KEY                         # Anthropic — read via ConfigService in module factories
+GEMINI_API_KEY                         # Google Gemini — HoroscopeService (/horoscope/match, birthDateMatchInfo)
+OPENAI_API_KEY                         # Optional — only needed when an AI provider below is chatgpt
+HOROSCOPE_AI_PROVIDER                  # claude | gemini | chatgpt (default claude) — Kundli report in MatchesService.analyzeHoroscopeCompatibility, via src/shared/ai/ai-text.service.ts
+HOROSCOPE_CLAUDE_MODEL, HOROSCOPE_GEMINI_MODEL, HOROSCOPE_OPENAI_MODEL  # Optional model overrides for that report
 SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, SMTP_FROM, ADMIN_EMAIL, CC_EMAIL
 GCP_BUCKET (+ GOOGLE_CLOUD_* for StorageService)
 FRONTEND_URL                           # Links in emails (share profile, verify, reset)
@@ -232,6 +236,8 @@ ENCRYPTION_KEY, ENCRYPTION_SECRET_KEY
 REDIS_HOST, REDIS_PORT, REDIS_PASSWORD # Optional — search cache
 SMS_PROVIDER (+ TWILIO_*)              # Optional — SMS is log-only when unset
 ```
+
+**Birth date match (`GET /matches/user/:id?includeBirthDateMatch=true`)**: returns `birthDateMatchInfo` (HoroscopeService.analyzeMatch, viewer = person A). Works without a saved `matches` row too (response is then just `{ id: null, matchedUserId, birthDateMatchInfo }`; the other member must be active and not blocked); without the flag a missing match is still 404. Same-gender pairs get `null` and no AI call. Readings are saved in `birth_date_match_reports` (pair stored sorted + sha256 of both members' birth details), so both members see one stable score; a profile update that changes a horoscope input (dob, time/place of birth, rashi, nakshatra, manglik, name, gender, horoscope doc) marks them inactive. A busy provider (503/429) is retried once.
 
 ## Deployment
 

@@ -9,4 +9,5 @@ export { UserBlock } from './user-block.entity';
 export { UserReport } from './user-report.entity';
 export { UserSubscription } from './user-subscription.entity';
 export { HoroscopeCompatibilityReport } from './horoscope-compatibility-report.entity';
+export { BirthDateMatchReport } from './birth-date-match-report.entity';
 export { MobileVerificationOtp } from './mobile-verification-otp.entity';

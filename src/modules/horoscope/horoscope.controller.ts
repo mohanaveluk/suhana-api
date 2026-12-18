@@ -2,7 +2,7 @@
 import { Body, Controller, Post } from '@nestjs/common';
 import { HoroscopeService } from './horoscope.service';
 import { MatchHoroscopeDto } from './dto/match-horoscope.dto';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Public } from 'src/common/decorators/public.decorator';
 
 @ApiTags('horoscope')
@@ -16,16 +16,18 @@ export class HoroscopeController {
     status: 200,
     description: 'Horoscope match analysis results',
   })
-  @ApiParam({
-    name: 'personA',
-    description: 'Details of the first person for horoscope matching',
+  // The request body: Swagger builds the form and sample from the DTO's @ApiProperty decorators.
+  @ApiBody({ type: MatchHoroscopeDto, description: 'Details of the two individuals for horoscope matching' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid input data',
   })
-  @ApiParam({
-    name: 'personB',
-    description: 'Details of the second person for horoscope matching',
+  @ApiResponse({
+    status: 500,
+    description: 'Internal server error',
   })
-  @Post('match')
-  async getMatch(@Body() dto: MatchHoroscopeDto) {
+  @Post('birth-date-match')
+  async getBirthDateMatch(@Body() dto: MatchHoroscopeDto) {
     return this.horoscopeService.analyzeMatch(dto);
   }
 }

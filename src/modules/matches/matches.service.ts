@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import {
   blockedAccountIds,
   isBlockedBetween,
@@ -9,7 +9,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { OnEvent } from '@nestjs/event-emitter';
 import Anthropic from '@anthropic-ai/sdk';
-import { HoroscopeCompatibilityReport, Match, Profile, User, UserSubscription } from '../user/entity';
+import { BirthDateMatchReport, HoroscopeCompatibilityReport, Match, Profile, User, UserSubscription } from '../user/entity';
+import { createHash } from 'crypto';
 import { Interest } from '../interests/entity/interest.entity';
 import { EDUCATION_TIER } from './matches-lookup';
 import { scoreAgeGap, scoreIncome, scoreMotherTongue, computeCompatibilityRules, generateBadges } from '../../shared/matches/matches.helper';
@@ -20,6 +21,9 @@ import { CustomLoggerService } from '../logger/custom-logger.service';
 import { AUDIT_EVENT, AuditEventPayload } from '../audit/audit.event';
 import { AuditEventType } from '../audit/enums/audit-event-type.enum';
 import { match } from 'assert';
+import { HoroscopeMatchResult, HoroscopeService } from '../horoscope/horoscope.service';
+import { MatchHoroscopeDto, PersonDetailsDto } from '../horoscope/dto/match-horoscope.dto';
+import { AiProviderName, AiTextService } from 'src/shared/ai/ai-text.service';
 
 type TextBlock = Anthropic.Messages.TextBlock;
 
@@ -33,6 +37,39 @@ const COMPATIBILITY_LABELS: Record<string, string> = {
   ageGap: 'Age',
   income: 'Income',
   career: 'Career',
+};
+
+/** How long a birth-date match result is reused for the same pair and birth details. */
+const BIRTH_DATE_MATCH_TTL_MS = 24 * 60 * 60 * 1000;
+/** After a failed AI call (e.g. out of credit), wait this long before trying the same pair again. */
+const BIRTH_DATE_MATCH_RETRY_MS = 5 * 60 * 1000;
+/** Give up on the AI call after this long; the match is still returned, with birthDateMatchInfo null. */
+const BIRTH_DATE_MATCH_TIMEOUT_MS = 30 * 1000;
+const BIRTH_DATE_MATCH_CACHE_MAX = 500;
+
+/**
+ * Profile fields the AI horoscope report is built from (see extractHoroscopeData and the prompt's
+ * name). Keys of ProfilesService.snapshotProfile. When any of them changes, the member's cached
+ * reports are invalidated and the next view generates a new one; other profile edits keep the cache.
+ */
+const HOROSCOPE_REPORT_INPUTS = [
+  'firstName',
+  'gender',
+  'dateOfBirth',
+  'horoscopeDateOfBirth',
+  'timeOfBirth',
+  'placeOfBirth',
+  'rashi',
+  'nakshatra',
+  'manglikStatus',
+] as const;
+
+/** Env variable that picks the AI provider for the Kundli report: claude | gemini | chatgpt. */
+const HOROSCOPE_AI_PROVIDER_ENV = 'HOROSCOPE_AI_PROVIDER';
+const HOROSCOPE_MODEL_ENV: Record<AiProviderName, string> = {
+  claude: 'HOROSCOPE_CLAUDE_MODEL',
+  gemini: 'HOROSCOPE_GEMINI_MODEL',
+  chatgpt: 'HOROSCOPE_OPENAI_MODEL',
 };
 
 @Injectable()
@@ -58,7 +95,18 @@ export class MatchesService {
     private readonly auditLogService: AuditLogService,
     private readonly logger: CustomLoggerService,
     private readonly anthropic: Anthropic,
+    @Optional() private readonly horoscopeService?: HoroscopeService,
+    @Optional() private readonly aiText?: AiTextService,
+    @Optional() @InjectRepository(BirthDateMatchReport)
+    private readonly birthDateReportRepo?: Repository<BirthDateMatchReport>,
   ) {}
+
+  /** Birth-date match results by pair + birth details; `null` remembers a recent failure. */
+  private readonly birthDateMatchCache = new Map<
+    string,
+    { value: HoroscopeMatchResult | null; expiresAt: number }
+  >();
+  private readonly birthDateMatchInFlight = new Map<string, Promise<HoroscopeMatchResult | null>>();
 
   async generateMatches(userId: string, count = 4) {
     const user = await this.userRepo.findOne({
@@ -537,7 +585,13 @@ export class MatchesService {
     };
   }
 
-  async getMatchesByUsers(userId: string, matchedUserId: string) {
+  /**
+   * The saved match between the caller and `matchedUserId`. With `includeBirthDateMatch`, also
+   * asks HoroscopeService.analyzeMatch for a birth-date (horoscope) reading of the pair and returns
+   * it as `birthDateMatchInfo`. That is `null` when not asked for, when either member has no date
+   * of birth, or when the AI call fails (out of credit, timeout…) — the match itself is always returned.
+   */
+  async getMatchesByUsers(userId: string, matchedUserId: string, includeBirthDateMatch = false) {
     const match = await this.matchRepo.findOne({
       where: [
         { userId: userId, matchedUserId: matchedUserId },
@@ -550,9 +604,219 @@ export class MatchesService {
       ],
       order: { suggestedAt: 'DESC' },
     });
-    if (!match) throw new NotFoundException('Match not found');
+    if (!match) {
+      // Without the flag: unchanged (404). With it, "View match" can be opened for any member
+      // (search, profile), not only saved AI matches — so return just the birth date reading,
+      // after the same checks a profile view gets (active, not blocked, not yourself).
+      if (!includeBirthDateMatch || !(await this.canViewMember(userId, matchedUserId))) {
+        throw new NotFoundException('Match not found');
+      }
+      return {
+        id: null,
+        matchedUserId,
+        birthDateMatchInfo: await this.getBirthDateMatchInfo(userId, matchedUserId),
+      };
+    }
 
-    return this.formatMatch(match);
+    if (!includeBirthDateMatch) {
+      return { ...this.formatMatch(match), birthDateMatchInfo: null };
+    }
+    const birthDateMatchInfo = await this.getBirthDateMatchInfo(userId, matchedUserId);
+    return { ...this.formatMatch(match), birthDateMatchInfo };
+  }
+
+  /** Another active member who hasn't blocked (and isn't blocked by) the caller. */
+  private async canViewMember(userId: string, otherUserId: string): Promise<boolean> {
+    if (!otherUserId || otherUserId === userId) return false;
+    const other = await this.userRepo.findOne({ where: { id: otherUserId, is_active: 1 } });
+    if (!other) return false;
+    return !(await isBlockedBetween(this.profileRepo.manager, userId, otherUserId));
+  }
+
+  /**
+   * HoroscopeService.analyzeMatch for the logged-in member (person A) and the partner (person B),
+   * built from their profiles. Never throws: any failure gives `null`. A reading is saved in
+   * birth_date_match_reports per pair + birth details, so the same score is shown every time (for
+   * both members, across API restarts) until either member's birth details change. Also kept in
+   * memory for a day to spare the database lookup.
+   */
+  private async getBirthDateMatchInfo(
+    userId: string,
+    matchedUserId: string,
+  ): Promise<HoroscopeMatchResult | null> {
+    if (!this.horoscopeService) return null;
+    try {
+      const [me, partner] = await Promise.all([
+        this.profileRepo.findOne({ where: { user: { id: userId } } }),
+        this.profileRepo.findOne({ where: { user: { id: matchedUserId } } }),
+      ]);
+      if (!me || !partner) return null;
+      // Same rule as the website and app: only a bride and a groom are matched (no AI call otherwise).
+      const myGender = String(me.gender ?? '').trim().toLowerCase();
+      const theirGender = String(partner.gender ?? '').trim().toLowerCase();
+      if (myGender && myGender === theirGender) return null;
+
+      const dto: MatchHoroscopeDto = {
+        personA: this.toPersonDetails(me),
+        personB: this.toPersonDetails(partner),
+        tradition: 'vedic',
+      };
+      if (!dto.personA.birthDate || !dto.personB.birthDate) return null;
+
+      // Fixed pair order + a hash of both members' details as sent to the AI: one reading for
+      // both members, and a new one only when someone's birth details change.
+      const [oneId, twoId] = [userId, matchedUserId].sort();
+      const detailsById: Record<string, PersonDetailsDto> = {
+        [userId]: dto.personA,
+        [matchedUserId]: dto.personB,
+      };
+      const inputKey = createHash('sha256')
+        .update(JSON.stringify([detailsById[oneId], detailsById[twoId], dto.tradition]))
+        .digest('hex');
+      const key = `${oneId}|${twoId}|${inputKey}`;
+      const now = Date.now();
+      const cached = this.birthDateMatchCache.get(key);
+      if (cached && cached.expiresAt > now) return cached.value;
+
+      let pending = this.birthDateMatchInFlight.get(key);
+      if (!pending) {
+        pending = this.loadOrCreateBirthDateMatch(oneId, twoId, inputKey, dto).then((value) => {
+          this.rememberBirthDateMatch(key, value);
+          return value;
+        });
+        this.birthDateMatchInFlight.set(key, pending);
+        pending.finally(() => this.birthDateMatchInFlight.delete(key)).catch(() => undefined);
+      }
+      return await pending;
+    } catch (err) {
+      this.logger.error(
+        `birthDateMatchInfo failed for ${userId} → ${matchedUserId}: ${err instanceof Error ? err.message : String(err)}`,
+        MatchesService.name,
+      );
+      return null;
+    }
+  }
+
+  /** The saved reading for this pair + details, or a new one from the AI (saved when it succeeds). */
+  private async loadOrCreateBirthDateMatch(
+    userOneId: string,
+    userTwoId: string,
+    inputKey: string,
+    dto: MatchHoroscopeDto,
+  ): Promise<HoroscopeMatchResult | null> {
+    if (this.birthDateReportRepo) {
+      const saved = await this.birthDateReportRepo.findOne({
+        where: { userOneId, userTwoId, inputKey, isActive: true },
+        order: { createdAt: 'DESC' },
+      });
+      if (saved?.report) return saved.report as HoroscopeMatchResult;
+    }
+
+    const value = await this.runBirthDateMatch(dto);
+    if (value && this.birthDateReportRepo) {
+      try {
+        await this.birthDateReportRepo.save(
+          this.birthDateReportRepo.create({ userOneId, userTwoId, inputKey, report: value }),
+        );
+      } catch (err) {
+        // Still show the reading; it just gets generated again next time.
+        this.logger.error(
+          `Saving birth date match failed: ${err instanceof Error ? err.message : String(err)}`,
+          MatchesService.name,
+        );
+      }
+    }
+    return value;
+  }
+
+  private async runBirthDateMatch(dto: MatchHoroscopeDto): Promise<HoroscopeMatchResult | null> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`timed out after ${BIRTH_DATE_MATCH_TIMEOUT_MS / 1000}s`)),
+          BIRTH_DATE_MATCH_TIMEOUT_MS,
+        );
+      });
+      const result = await Promise.race([this.analyzeMatchWithRetry(dto), timeout]);
+      return result && typeof result === 'object' ? result : null;
+    } catch (err) {
+      this.logger.error(
+        `analyzeMatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        MatchesService.name,
+      );
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * analyzeMatch, tried once more after a short pause when the provider says it is busy
+   * (503 / UNAVAILABLE / overloaded / 429) — those usually clear within seconds. Other errors
+   * (e.g. out of credit) fail straight away.
+   */
+  private async analyzeMatchWithRetry(dto: MatchHoroscopeDto): Promise<HoroscopeMatchResult> {
+    try {
+      return await this.horoscopeService!.analyzeMatch(dto);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/\b(503|429)\b|UNAVAILABLE|overloaded|high demand|RESOURCE_EXHAUSTED/i.test(message)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      return this.horoscopeService!.analyzeMatch(dto);
+    }
+  }
+
+  private rememberBirthDateMatch(key: string, value: HoroscopeMatchResult | null) {
+    if (this.birthDateMatchCache.size >= BIRTH_DATE_MATCH_CACHE_MAX) {
+      const oldest = this.birthDateMatchCache.keys().next().value;
+      if (oldest !== undefined) this.birthDateMatchCache.delete(oldest);
+    }
+    this.birthDateMatchCache.set(key, {
+      value,
+      expiresAt: Date.now() + (value ? BIRTH_DATE_MATCH_TTL_MS : BIRTH_DATE_MATCH_RETRY_MS),
+    });
+  }
+
+  /** A profile as HoroscopeService's PersonDetailsDto; fields the member hasn't filled in are left out. */
+  private toPersonDetails(profile: Profile): PersonDetailsDto {
+    // Typed as Date, but MySQL DATE columns can arrive as "YYYY-MM-DD" strings.
+    const dob: unknown = profile.dateOfBirth ?? profile.horoscope?.dateOfBirth ?? null;
+    const birthDate =
+      dob instanceof Date
+        ? `${dob.getFullYear()}-${String(dob.getMonth() + 1).padStart(2, '0')}-${String(dob.getDate()).padStart(2, '0')}`
+        : typeof dob === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dob)
+          ? dob.slice(0, 10)
+          : '';
+
+    const place =
+      profile.horoscope?.placeOfBirth?.trim() ||
+      [profile.city, profile.state, profile.country].filter((s) => s && String(s).trim()).join(', ');
+
+    const details: PersonDetailsDto = {
+      name: profile.firstName || 'Member',
+      birthDate,
+    };
+    const birthTime = this.toHourMinute(profile.horoscope?.timeOfBirth);
+    if (birthTime) details.birthTime = birthTime;
+    if (place) details.birthPlace = place;
+    if (profile.horoscope?.rashi) details.zodiacSign = profile.horoscope.rashi;
+    return details;
+  }
+
+  /** "6:05", "06:05:00", "6:05 PM" → "06:05" / "18:05"; anything else → undefined. */
+  private toHourMinute(value?: string | null): string | undefined {
+    const m = value?.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?$/);
+    if (!m) return undefined;
+    let hour = Number(m[1]);
+    const minute = Number(m[2]);
+    const meridiem = m[3]?.toLowerCase();
+    if (meridiem) {
+      if (hour < 1 || hour > 12) return undefined;
+      hour = (hour % 12) + (meridiem === 'pm' ? 12 : 0);
+    }
+    if (hour > 23 || minute > 59) return undefined;
+    return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
   }
 
   async getAIMatchesByUsers(userId: string, matchedUserId: string) {
@@ -624,7 +888,8 @@ export class MatchesService {
         { name: matchedUser.profile.firstName, ...userTwoHoroscope },
       );
 
-      await this.horoscopeReportRepo.save(
+      // A failed AI call returns nothing; don't cache that as the pair's report.
+      if (horoscopeReport) await this.horoscopeReportRepo.save(
         this.horoscopeReportRepo.create({
           userOneId: userId,
           userTwoId: matchedUserId,
@@ -751,10 +1016,12 @@ export class MatchesService {
    * ProfilesService.update() already emits PROFILE_UPDATED with before/after
    * snapshots for every changed field, horoscopeDocUrl included.
    *
-   * Reacts only when that specific field actually changed: a cached compatibility
-   * report was generated from the previous document, so once it's replaced every
-   * report involving this member is stale and must not be served again — the next
-   * getAIMatchesByUsers call will regenerate it.
+   * Reacts when the horoscope document or any other input of the report
+   * (HOROSCOPE_REPORT_INPUTS: name, gender, date/time/place of birth, rashi,
+   * nakshatra, manglik status) actually changed: a cached compatibility report was
+   * generated from the previous details, so every report involving this member is
+   * stale and must not be served again — the next getAIMatchesByUsers call will
+   * regenerate it. Edits to anything else (education, city…) keep the cache.
    *
    * Async + best-effort: a failure here must never surface against the profile
    * update request that triggered it, and every other profile edit is a cheap
@@ -767,7 +1034,8 @@ export class MatchesService {
 
     const previousDocUrl = payload.oldValue?.horoscopeDocUrl ?? null;
     const newDocUrl = payload.newValue?.horoscopeDocUrl ?? null;
-    if (previousDocUrl === newDocUrl) return;
+    const changedInputs = this.changedHoroscopeInputs(payload.oldValue, payload.newValue);
+    if (previousDocUrl === newDocUrl && changedInputs.length === 0) return;
 
     try {
       await this.invalidateHoroscopeCache(payload.userId);
@@ -777,6 +1045,38 @@ export class MatchesService {
         MatchesService.name,
       );
     }
+  }
+
+  /**
+   * Which HOROSCOPE_REPORT_INPUTS differ between the before/after profile snapshots. Values are
+   * compared loosely so a save that only changes the representation isn't a change: dates by
+   * calendar day ("1996-08-14" vs a Date), text trimmed and case-insensitive, empty = missing.
+   * A field absent from both snapshots (older events) counts as unchanged.
+   */
+  private changedHoroscopeInputs(
+    oldValue?: Record<string, any> | null,
+    newValue?: Record<string, any> | null,
+  ): string[] {
+    if (!oldValue || !newValue) return [];
+    const norm = (v: unknown): string => {
+      if (v == null) return '';
+      if (v instanceof Date) {
+        return isNaN(v.getTime())
+          ? ''
+          : `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+      }
+      const s = String(v).trim();
+      // ISO date or date-time → the day it names.
+      if (/^\d{4}-\d{2}-\d{2}(T|$)/.test(s)) {
+        if (s.length === 10) return s;
+        const d = new Date(s);
+        return isNaN(d.getTime()) ? s.slice(0, 10) : norm(d);
+      }
+      return s.toLowerCase();
+    };
+    return HOROSCOPE_REPORT_INPUTS.filter(
+      (key) => (key in oldValue || key in newValue) && norm(oldValue[key]) !== norm(newValue[key]),
+    );
   }
 
   /**
@@ -793,6 +1093,20 @@ export class MatchesService {
       .where('isActive = :isActive', { isActive: true })
       .andWhere('(userOneId = :userId OR userTwoId = :userId)', { userId })
       .execute();
+
+    // Saved birth-date readings involving this member are stale too.
+    if (this.birthDateReportRepo) {
+      await this.birthDateReportRepo
+        .createQueryBuilder()
+        .update(BirthDateMatchReport)
+        .set({ isActive: false, invalidatedAt: new Date() })
+        .where('is_active = :isActive', { isActive: true })
+        .andWhere('(user_one_id = :userId OR user_two_id = :userId)', { userId })
+        .execute();
+    }
+    for (const key of [...this.birthDateMatchCache.keys()]) {
+      if (key.split('|').slice(0, 2).includes(userId)) this.birthDateMatchCache.delete(key);
+    }
   }
 
   private extractHoroscopeData(profile: Profile) {
@@ -888,6 +1202,8 @@ export class MatchesService {
       manglikStatus: any;
       documentUrl: any;
     },
+    /** claude | gemini | chatgpt; defaults to the HOROSCOPE_AI_PROVIDER env variable, then claude. */
+    providerOverride?: AiProviderName,
   ) {
     const bride = [userOne, userTwo].find(
       (user) => user?.gender?.toString()?.toLowerCase() === 'bride',
@@ -905,16 +1221,32 @@ export class MatchesService {
 
     const prompt = this.buildHoroscopePromptRegular(bride, groom);
 
-    try {
-      const response = await this.anthropic.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 8192,
-        system: prompt.systemPrompt,
-        messages: [{ role: 'user', content: prompt.userPrompt }],
-      });
+    // Same prompt and the same JSON answer from whichever provider is configured.
+    const provider: AiProviderName = this.aiText
+      ? this.aiText.resolveProvider(HOROSCOPE_AI_PROVIDER_ENV, providerOverride)
+      : 'claude';
 
-      const text =
-        response.content[0].type === 'text' ? response.content[0].text : '';
+    try {
+      let text = '';
+      if (provider === 'claude') {
+        const response = await this.anthropic.messages.create({
+          model: this.aiText?.modelFor('claude', HOROSCOPE_MODEL_ENV.claude) ?? 'claude-sonnet-4-5',
+          max_tokens: 8192,
+          system: prompt.systemPrompt,
+          messages: [{ role: 'user', content: prompt.userPrompt }],
+        });
+
+        text =
+          response.content[0].type === 'text' ? response.content[0].text : '';
+      } else {
+        text = await this.aiText!.generate(provider, {
+          system: prompt.systemPrompt,
+          prompt: prompt.userPrompt,
+          maxTokens: 8192,
+          json: true,
+          model: this.aiText!.modelFor(provider, HOROSCOPE_MODEL_ENV[provider]),
+        });
+      }
       try {
         let content = text
           .replace(/^```json\s*/i, '')
@@ -925,7 +1257,7 @@ export class MatchesService {
         return { raw: text };
       }
     } catch (error) {
-      console.error('Error occurred while creating the message:', error);
+      console.error(`Error occurred while creating the message (${provider}):`, error);
       //this.logger.error('Error occurred while creating the message:', error);
     }
   }

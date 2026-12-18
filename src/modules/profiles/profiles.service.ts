@@ -82,6 +82,15 @@ export class ProfilesService {
       // Tracked so a document swap is visible in the audit diff — MatchesService
       // listens for exactly this field to invalidate cached AI horoscope reports.
       horoscopeDocUrl: profile.horoscopeDocUrl,
+      // The other inputs of the AI horoscope report. MatchesService invalidates the
+      // member's cached reports when any of them changes (HOROSCOPE_REPORT_INPUTS).
+      gender: profile.gender,
+      horoscopeDateOfBirth: profile.horoscope?.dateOfBirth ?? null,
+      timeOfBirth: profile.horoscope?.timeOfBirth ?? null,
+      placeOfBirth: profile.horoscope?.placeOfBirth ?? null,
+      rashi: profile.horoscope?.rashi ?? null,
+      nakshatra: profile.horoscope?.nakshatra ?? null,
+      manglikStatus: profile.horoscope?.manglikStatus ?? null,
     };
   }
 

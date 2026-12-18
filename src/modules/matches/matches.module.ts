@@ -3,26 +3,30 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import Anthropic from '@anthropic-ai/sdk';
 import { MatchesController } from './matches.controller';
 import { MatchesService } from './matches.service';
-import { HoroscopeCompatibilityReport, Match, Profile, User, UserSubscription } from '../user/entity';
+import { BirthDateMatchReport, HoroscopeCompatibilityReport, Match, Profile, User, UserSubscription } from '../user/entity';
 import { Interest } from '../interests/entity/interest.entity';
 import { InterestsModule } from '../interests/interests.module';
 import { EmailModule } from 'src/shared/email/email.module';
 import { LogModule } from '../logger/log.module';
 import { AuditModule } from '../audit/audit.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { HoroscopeModule } from '../horoscope/horoscope.module';
+import { AiTextService } from 'src/shared/ai/ai-text.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Match, User, Profile, Interest, UserSubscription, HoroscopeCompatibilityReport]),
+    TypeOrmModule.forFeature([Match, User, Profile, Interest, UserSubscription, HoroscopeCompatibilityReport, BirthDateMatchReport]),
     InterestsModule,
     EmailModule,
     LogModule,
     AuditModule,
-    ConfigModule
+    ConfigModule,
+    HoroscopeModule,
   ],
   controllers: [MatchesController],
   providers: [
     MatchesService,
+    AiTextService,
     {
       provide: Anthropic,
       inject: [ConfigService],
