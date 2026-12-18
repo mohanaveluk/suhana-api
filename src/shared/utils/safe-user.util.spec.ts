@@ -12,7 +12,7 @@ describe('toSafeUser', () => {
     temp_guid: 'secret-guid',
     role: { name: 'admin' },
     role_id: 1,
-    membership: 'gold',
+    membership: 'signature',
     isMobileVerified: 1,
   });
 
@@ -22,7 +22,7 @@ describe('toSafeUser', () => {
       expect(safe).not.toHaveProperty(key);
     }
     expect(safe.mobile).toBe(MASKED_MOBILE);
-    expect(safe).toMatchObject({ id: 'u1', first_name: 'Asha', membership: 'gold', isMobileVerified: 1 });
+    expect(safe).toMatchObject({ id: 'u1', first_name: 'Asha', membership: 'signature', isMobileVerified: 1 });
   });
 
   it('keeps email and temp_guid for admins but never the secrets', () => {

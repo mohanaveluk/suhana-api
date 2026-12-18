@@ -1,7 +1,27 @@
 import { blockedAccountIds, isBlockedBetween } from 'src/shared/utils/member-blocks.util';
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
+import { DeleteScope } from './dto/chat.dto';
+
+/** How long after sending a message its sender may still delete it for everyone. */
+export const DELETE_FOR_EVERYONE_WINDOW_MS = 60 * 60 * 1000;
+
+/** A message as clients receive it. */
+export type MessageView = Omit<Message, 'conversation' | 'deletedForSender' | 'deletedForReceiver'> & {
+  isDeleted: boolean;
+  replyTo: ReplyPreview | null;
+};
+
+/** The quoted message shown above a reply. */
+export interface ReplyPreview {
+  id: string;
+  senderId: string;
+  type: string;
+  content: string;
+  attachmentUrl: string | null;
+  isDeleted: boolean;
+}
 import { Conversation, Message, Profile, User } from '../user/entity';
 
 @Injectable()
@@ -44,8 +64,12 @@ export class ChatService {
         const partnerId = c.participantOneId === userId ? c.participantTwoId : c.participantOneId;
 
         const [lastMessage, partner] = await Promise.all([
+          // Newest message the caller hasn't deleted for themself.
           this.msgRepo.findOne({
-            where: { conversationId: c.id },
+            where: [
+              { conversationId: c.id, senderId: userId, deletedForSender: false },
+              { conversationId: c.id, receiverId: userId, deletedForReceiver: false },
+            ],
             order: { timestamp: 'DESC' },
           }),
           this.userRepo.findOne({
@@ -57,7 +81,7 @@ export class ChatService {
         let partnerProfile = partner?.profile ? {...partner?.profile, userId: partnerId} : null;
         return {
           ...c,
-          lastMessage,
+          lastMessage: lastMessage ? this.view(lastMessage, null) : null,
           partnerProfile: partnerProfile,
           partnerId,
           participants: [c.participantOneId, c.participantTwoId],
@@ -99,10 +123,70 @@ export class ChatService {
   async getMessages(conversationId: string, userId: string) {
     await this.requireParticipant(conversationId, userId);
 
-    return this.msgRepo.find({
-      where: { conversationId },
+    const messages = await this.msgRepo.find({
+      where: [
+        { conversationId, senderId: userId, deletedForSender: false },
+        { conversationId, receiverId: userId, deletedForReceiver: false },
+      ],
       order: { timestamp: 'ASC' },
     });
+    return this.withReplies(messages);
+  }
+
+  /**
+   * What clients see of a message. A message deleted for everyone keeps its row but loses its
+   * content and file link; the per-member "delete for me" flags are never sent.
+   */
+  private view(m: Message, replyTo: ReplyPreview | null): MessageView {
+    const { conversation: _c, deletedForSender: _s, deletedForReceiver: _r, ...rest } = m as Message & {
+      conversation?: unknown;
+    };
+    const isDeleted = m.deletedAt != null;
+    return {
+      ...rest,
+      content: isDeleted ? '' : m.content,
+      attachmentUrl: isDeleted ? null : m.attachmentUrl ?? null,
+      deletedAt: m.deletedAt ?? null,
+      replyToId: m.replyToId ?? null,
+      isForwarded: !!m.isForwarded,
+      isDeleted,
+      replyTo: isDeleted ? null : replyTo,
+    } as MessageView;
+  }
+
+  private preview(m: Message): ReplyPreview {
+    const isDeleted = m.deletedAt != null;
+    return {
+      id: m.id,
+      senderId: m.senderId,
+      type: m.type,
+      content: isDeleted ? '' : (m.content ?? '').slice(0, 200),
+      attachmentUrl: isDeleted ? null : m.attachmentUrl ?? null,
+      isDeleted,
+    };
+  }
+
+  /** Views for [messages], with the quoted message of each reply (looked up in one query). */
+  private async withReplies(messages: Message[]): Promise<MessageView[]> {
+    const ids = [...new Set(messages.map((m) => m.replyToId).filter((id): id is string => !!id))];
+    const byId = new Map<string, Message>(messages.map((m) => [m.id, m]));
+    const missing = ids.filter((id) => !byId.has(id));
+    if (missing.length) {
+      for (const m of await this.msgRepo.find({ where: { id: In(missing) } })) byId.set(m.id, m);
+    }
+    return messages.map((m) => {
+      const quoted = m.replyToId ? byId.get(m.replyToId) : undefined;
+      return this.view(m, quoted && quoted.conversationId === m.conversationId ? this.preview(quoted) : null);
+    });
+  }
+
+  /** The message being replied to: must exist in the same conversation and not be deleted. */
+  private async replyTarget(conversationId: string, replyToId?: string | null): Promise<Message | null> {
+    if (!replyToId) return null;
+    const target = await this.msgRepo.findOne({ where: { id: replyToId, conversationId } });
+    if (!target) throw new BadRequestException('The message you are replying to was not found.');
+    if (target.deletedAt) throw new BadRequestException("You can't reply to a deleted message.");
+    return target;
   }
 
   async startConversation(userId: string, receiverId: string) {
@@ -135,8 +219,9 @@ export class ChatService {
     return convo;
   }
 
-  async sendMessage(conversationId: string, senderId: string, content: string, type = 'text') {
+  async sendMessage(conversationId: string, senderId: string, content: string, type = 'text', replyToId?: string) {
     const convo = await this.requireCanMessage(conversationId, senderId);
+    const quoted = await this.replyTarget(conversationId, replyToId);
 
     const receiverId = convo.participantOneId === senderId ? convo.participantTwoId : convo.participantOneId;
 
@@ -146,12 +231,14 @@ export class ChatService {
       receiverId,
       content,
       type,
+      replyToId: quoted?.id ?? null,
     });
 
     convo.unreadCount += 1;
     await this.convRepo.save(convo);
 
-    return this.msgRepo.save(message);
+    const saved = await this.msgRepo.save(message);
+    return this.view(saved, quoted ? this.preview(quoted) : null);
   }
 
   async markAsRead(conversationId: string, userId: string) {
@@ -173,8 +260,9 @@ export class ChatService {
     return { message: 'Messages marked as read' };
   }
 
-  async sendAttachment(conversationId: string, senderId: string, fileUrl: string) {
+  async sendAttachment(conversationId: string, senderId: string, fileUrl: string, replyToId?: string) {
     const convo = await this.requireCanMessage(conversationId, senderId);
+    const quoted = await this.replyTarget(conversationId, replyToId);
 
     const receiverId = convo.participantOneId === senderId ? convo.participantTwoId : convo.participantOneId;
 
@@ -185,13 +273,19 @@ export class ChatService {
       content: fileUrl,
       type: 'attachment',
       attachmentUrl: fileUrl,
+      replyToId: quoted?.id ?? null,
     });
 
     convo.unreadCount += 1;
     await this.convRepo.save(convo);
 
-    const messageResponse = await this.msgRepo.save(message);
-    return messageResponse;
+    const saved = await this.msgRepo.save(message);
+    return this.view(saved, quoted ? this.preview(quoted) : null);
+  }
+
+  /** Checks a reply target before an attachment is uploaded (so a bad id doesn't store a file). */
+  async checkReplyTarget(conversationId: string, replyToId?: string | null) {
+    await this.replyTarget(conversationId, replyToId);
   }
 
   async setTyping(conversationId: string, userId: string, isTyping: boolean) {
@@ -222,13 +316,87 @@ export class ChatService {
     return { conversationId, isTyping: true };
   }
 
-  async deleteMessage(conversationId: string, messageId: string, userId: string) {
+  /**
+   * Deletes one message. Never removes the row (soft delete):
+   * - `everyone` (the default, as the website has always sent): sender only, within an hour of
+   *   sending; both members then see "This message was deleted".
+   * - `me`: hides it from the caller only; works on either member's messages.
+   */
+  async deleteMessage(conversationId: string, messageId: string, userId: string, scope: DeleteScope = 'everyone') {
+    return this.deleteMessages(conversationId, [messageId], userId, scope);
+  }
+
+  /** [deleteMessage] for several messages at once (all or nothing). */
+  async deleteMessages(conversationId: string, messageIds: string[], userId: string, scope: DeleteScope) {
     await this.requireParticipant(conversationId, userId);
-    const message = await this.msgRepo.findOne({ where: { id: messageId, conversationId } });
-    if (!message) throw new NotFoundException('Message not found');
-    if (message.senderId !== userId) throw new ForbiddenException('Cannot delete another user\'s message');
-    await this.msgRepo.delete(messageId);
-    return { message: 'Message deleted' };
+    const ids = [...new Set(messageIds)];
+    const messages = await this.msgRepo.find({ where: { id: In(ids), conversationId } });
+    if (messages.length !== ids.length) throw new NotFoundException('Message not found');
+
+    if (scope === 'everyone') {
+      const now = Date.now();
+      for (const m of messages) {
+        if (m.senderId !== userId) throw new ForbiddenException('Cannot delete another user\'s message');
+        if (!m.deletedAt && now - new Date(m.timestamp).getTime() > DELETE_FOR_EVERYONE_WINDOW_MS) {
+          throw new ForbiddenException('Messages can only be deleted for everyone within an hour of sending.');
+        }
+      }
+      const fresh = messages.filter((m) => !m.deletedAt).map((m) => m.id);
+      if (fresh.length) {
+        await this.msgRepo.update({ id: In(fresh) }, { deletedAt: new Date() });
+      }
+    } else {
+      const sent = messages.filter((m) => m.senderId === userId).map((m) => m.id);
+      const received = messages.filter((m) => m.senderId !== userId).map((m) => m.id);
+      if (sent.length) await this.msgRepo.update({ id: In(sent) }, { deletedForSender: true });
+      if (received.length) await this.msgRepo.update({ id: In(received) }, { deletedForReceiver: true });
+    }
+    return { message: ids.length === 1 ? 'Message deleted' : 'Messages deleted', deleted: ids.length, for: scope };
+  }
+
+  /**
+   * Copies messages into other conversations of the caller, marked as forwarded. The caller must
+   * be able to see each message and be allowed to message in each target conversation.
+   */
+  async forwardMessages(userId: string, messageIds: string[], conversationIds: string[]) {
+    const ids = [...new Set(messageIds)];
+    const found = await this.msgRepo.find({ where: { id: In(ids) } });
+    const byId = new Map(found.map((m) => [m.id, m]));
+    const sources = ids.map((id) => byId.get(id));
+    for (const m of sources) {
+      const hidden = !m
+        || (m.senderId === userId ? m.deletedForSender : m.receiverId === userId ? m.deletedForReceiver : true);
+      if (!m || hidden) throw new NotFoundException('Message not found');
+      if (m.deletedAt) throw new BadRequestException("Deleted messages can't be forwarded.");
+      if (m.type === 'system') throw new BadRequestException("This message can't be forwarded.");
+    }
+    // The caller must take part in every source conversation.
+    for (const convId of new Set(sources.map((m) => m!.conversationId))) {
+      await this.requireParticipant(convId, userId);
+    }
+
+    const targets = [];
+    for (const convId of [...new Set(conversationIds)]) targets.push(await this.requireCanMessage(convId, userId));
+
+    const results: MessageView[] = [];
+    for (const convo of targets) {
+      const receiverId = convo.participantOneId === userId ? convo.participantTwoId : convo.participantOneId;
+      for (const m of sources) {
+        const copy = this.msgRepo.create({
+          conversationId: convo.id,
+          senderId: userId,
+          receiverId,
+          content: m!.content,
+          type: m!.type === 'attachment' ? 'attachment' : 'text',
+          attachmentUrl: m!.attachmentUrl ?? null,
+          isForwarded: true,
+        });
+        results.push(this.view(await this.msgRepo.save(copy), null));
+      }
+      convo.unreadCount += sources.length;
+      await this.convRepo.save(convo);
+    }
+    return { forwarded: results.length, messages: results };
   }
 
   getIcebreakers() {

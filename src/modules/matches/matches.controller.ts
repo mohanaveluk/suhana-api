@@ -2,7 +2,7 @@ import {
   Controller, Get, Post, Patch, Param, Body, Query,
   UseGuards, Request,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { MatchesService } from './matches.service';
 import { GenerateMatchesDto, UpdateMatchStatusDto } from './dto/match.dto';
@@ -31,9 +31,22 @@ export class MatchesController {
 
   @Get('user/:matchUserId')
   @ApiOperation({ summary: 'Get all matches for the current user' })
+  @ApiQuery({
+    name: 'includeBirthDateMatch',
+    required: false,
+    type: Boolean,
+    description:
+      'Also return birthDateMatchInfo: an AI horoscope reading of the two birth dates (HoroscopeService.analyzeMatch). ' +
+      'It is null when not requested, when a date of birth is missing, or when the AI call fails.',
+  })
   @ApiResponse({ status: 200, description: 'List of matches' })
-  getMatcheByUser(@Request() req: any, @Param('matchUserId') matchUserId: string) {
-    return this.matchesService.getMatchesByUsers(req.user.id, matchUserId);
+  getMatcheByUser(
+    @Request() req: any,
+    @Param('matchUserId') matchUserId: string,
+    @Query('includeBirthDateMatch') includeBirthDateMatch?: string,
+  ) {
+    const include = includeBirthDateMatch === 'true' || includeBirthDateMatch === '1';
+    return this.matchesService.getMatchesByUsers(req.user.id, matchUserId, include);
   }
 
   @Get('userx/:matchUserId')

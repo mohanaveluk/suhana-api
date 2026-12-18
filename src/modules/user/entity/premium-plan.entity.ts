@@ -1,3 +1,4 @@
+import { MEMBERSHIP_TIERS } from 'src/shared/membership/membership-tiers';
 import {
   Entity, PrimaryGeneratedColumn, Column,
 } from 'typeorm';
@@ -10,7 +11,7 @@ export class PremiumPlan {
   @Column()
   name: string;
 
-  @Column({ type: 'enum', enum: ['free', 'silver', 'gold', 'platinum'] })
+  @Column({ type: 'enum', enum: MEMBERSHIP_TIERS })
   tier: string;
 
   @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })

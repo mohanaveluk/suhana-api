@@ -18,6 +18,7 @@ import { DateService } from 'src/shared/services/date.service';
 import { TokenService } from './token.service';
 import { StorageService } from 'src/shared/services/storage.service';
 import { EmailModule } from 'src/shared/email/email.module';
+import { PremiumModule } from '../premium/premium.module';
 import { CommonService } from 'src/common/common.service';
 import { UserLoginHistoryService } from './user-login-history.service';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
@@ -47,6 +48,7 @@ dotenv.config();
     }),
       LogModule,
       EmailModule,
+      PremiumModule,
       OtpModule,
     // JwtModule.registerAsync({
     //   imports: [ConfigModule],

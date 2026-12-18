@@ -7,10 +7,11 @@ import { AudioContainer } from './audio.config';
 export const VIDEO_MAX_DURATION_SECONDS = 30;
 
 /**
- * 40 MB. The mobile app records at ~2.5 Mbps (≈ 10 MB for 30 s); the headroom is
+ * 30 MB. The mobile app records at ~2.5 Mbps (≈ 10 MB for 30 s); the headroom is
  * for clips members pick from their gallery, which phones record at higher bitrates.
+ * Cloud Run refuses request bodies over 32 MiB, so it can't go higher.
  */
-export const VIDEO_MAX_FILE_SIZE_BYTES = 40 * 1024 * 1024;
+export const VIDEO_MAX_FILE_SIZE_BYTES = 30 * 1024 * 1024;
 
 /** Accepted video MIME types, mapped to the container family the bytes must match. */
 const MIME_TO_CONTAINER: Record<string, AudioContainer> = {

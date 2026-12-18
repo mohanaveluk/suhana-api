@@ -1,3 +1,4 @@
+import { MEMBERSHIP_TIERS } from 'src/shared/membership/membership-tiers';
 import { Entity, PrimaryGeneratedColumn, Column, OneToMany, ManyToOne, JoinColumn, ManyToMany, JoinTable, Index, OneToOne, UpdateDateColumn } from 'typeorm';
 import { PasswordArchive } from './password-archive.entity';
 import { RoleEntity } from './roles.entity';
@@ -35,7 +36,7 @@ export class User {
   @Column({ type: 'varchar', length: 16, name: 'account_type', default: 'MEMBER' })
   account_type: string;
 
-  @Column({ type: 'enum', enum: ['free', 'silver', 'gold', 'platinum'], default: 'platinum' })
+  @Column({ type: 'enum', enum: MEMBERSHIP_TIERS, default: 'essential' })
   membership: string;
 
   @Column({ default: false })

@@ -1,4 +1,5 @@
 import { notBlockedWithViewerSql } from 'src/shared/utils/member-blocks.util';
+import { PREMIUM_TIERS } from 'src/shared/membership/membership-tiers';
 import { Injectable } from '@nestjs/common';
 import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
 
@@ -336,7 +337,7 @@ export class SearchQueryBuilderService {
   /** Filters that live on the User row rather than the Profile. */
   private applyAccountFilters(qb: SelectQueryBuilder<Profile>, intent: SearchIntent): void {
     if (intent.premiumOnly) {
-      qb.andWhere('u.membership IN (:...tiers)', { tiers: ['silver', 'gold', 'platinum'] });
+      qb.andWhere('u.membership IN (:...tiers)', { tiers: [...PREMIUM_TIERS] });
     }
     if (intent.verifiedOnly) {
       qb.andWhere('u.is_verified = :verified', { verified: true });
