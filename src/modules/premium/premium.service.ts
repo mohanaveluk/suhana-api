@@ -3,6 +3,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DeepPartial } from 'typeorm';
 import { PremiumPlan, User, UserSubscription } from '../user/entity';
 
+/**
+ * Tier every new member gets at registration while Aurora is free to use. Change this (or remove
+ * the call in AuthService.register) when paid plans roll out.
+ */
+export const LAUNCH_MEMBERSHIP_TIER = 'gold';
+
 @Injectable()
 export class PremiumService {
   private readonly tierDurationMonths: Record<string, number | null> = {
@@ -62,6 +68,37 @@ export class PremiumService {
       plan,
       subscription,
     };
+  }
+
+  /**
+   * Launch offer: an active subscription to [tier]'s plan with no end date, and user.membership set
+   * to match. Features gated on user_subscriptions (e.g. the AI horoscope report) then work for the
+   * member. Does nothing if the member already has an active subscription (so registering again
+   * with an unverified email never adds a second one). Creates the default plans if none exist yet.
+   */
+  async grantLaunchMembership(userId: string, tier: string = LAUNCH_MEMBERSHIP_TIER) {
+    const existing = await this.subscriptionRepo.findOne({ where: { userId, status: 'active' } });
+    if (existing) return existing;
+
+    let plan = await this.planRepo.findOne({ where: { tier } });
+    if (!plan) {
+      await this.getPlans(); // seeds the defaults on an empty table
+      plan = await this.planRepo.findOne({ where: { tier } });
+    }
+    if (!plan) throw new NotFoundException(`No ${tier} plan found`);
+
+    const subscription = await this.subscriptionRepo.save(
+      this.subscriptionRepo.create({
+        userId,
+        planId: plan.id,
+        tier: plan.tier,
+        status: 'active',
+        startDate: new Date(),
+        endDate: null as unknown as Date, // no expiry while the launch offer lasts
+      }),
+    );
+    await this.userRepo.update({ id: userId }, { membership: plan.tier });
+    return subscription;
   }
 
   private async seedPlans() {

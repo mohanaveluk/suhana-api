@@ -43,6 +43,7 @@ import { OtpDeliveryService } from 'src/shared/otp/otp-delivery.service';
 import { OTP_MAX_ATTEMPTS, OTP_RESEND_MAX, OTP_RESEND_WINDOW_MINUTES, generateOtp, otpTtlMinutes } from 'src/shared/otp/otp-policy';
 import { isWallClockPast, resolveUserZone, wallClockAfterMinutes } from 'src/shared/utils/user-time.util';
 import { AccountRolesService } from '../account-roles/account-roles.service';
+import { LAUNCH_MEMBERSHIP_TIER, PremiumService } from '../premium/premium.service';
 import { AccountRole, AccountRoleSource, AppTarget } from '../account-roles/account-role.enum';
 import { JoinAsMemberDto } from './dto/join-as-member.dto';
 
@@ -76,6 +77,7 @@ export class AuthService {
     private logger: CustomLoggerService,
     private otpDelivery: OtpDeliveryService,
     private readonly accountRoles: AccountRolesService,
+    private readonly premiumService: PremiumService,
   ) {}
 
   async register(registerDto: RegisterDto, domain: string) : Promise<Record<string, any>> {
@@ -122,6 +124,7 @@ export class AuthService {
         unverifiedUser.is_email_verified = false;
         unverifiedUser.is_active = 0;
         unverifiedUser.temp_guid = uuidv4();
+        unverifiedUser.membership = LAUNCH_MEMBERSHIP_TIER;
       }
 
       const profile = this.profileRepo.create({
@@ -158,12 +161,16 @@ export class AuthService {
         is_active: 0,
         temp_guid: uuidv4(),
         timezone: registerDto.timezone,
+        // Launch offer: every new member is Gold until paid plans roll out.
+        membership: LAUNCH_MEMBERSHIP_TIER,
         profile
       }));
 
       const savedUser = await this.userRepository.save(user);
       // Member registration (Aurora Matrimony) grants the MEMBER application role.
       await this.accountRoles.grant(savedUser.id, AccountRole.MEMBER, AccountRoleSource.MEMBER_REGISTRATION, savedUser.id);
+      // ...and the matching user_subscriptions row, which is what tier-gated features check.
+      await this.grantLaunchMembership(savedUser.id);
       const token = await this.tokenService.generateTokens(savedUser, userRole);
 
       // Send verification email
@@ -1135,7 +1142,25 @@ export class AuthService {
     user.updated_at = new Date();
     await this.userRepository.save(user);
     await this.accountRoles.grant(userId, AccountRole.MEMBER, AccountRoleSource.MEMBER_JOIN, userId);
+    // A business account becoming a member gets the same launch Gold as a new registration.
+    await this.grantLaunchMembership(userId);
     return { roles: await this.accountRoles.rolesOf(userId), tempGuid: user.temp_guid };
+  }
+
+  /**
+   * Launch offer (Gold until paid plans roll out): an active user_subscriptions row plus
+   * user.membership, via PremiumService. Kept if the member already has an active subscription.
+   * A failure is logged and never fails the registration or join.
+   */
+  private async grantLaunchMembership(userId: string): Promise<void> {
+    try {
+      await this.premiumService.grantLaunchMembership(userId);
+    } catch (err) {
+      this.logger.error(
+        `Launch membership for ${userId} failed: ${err instanceof Error ? err.message : String(err)}`,
+        AuthService.name,
+      );
+    }
   }
 
   async generateUniqueProfileCode(): Promise<string> {

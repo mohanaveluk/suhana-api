@@ -237,6 +237,8 @@ REDIS_HOST, REDIS_PORT, REDIS_PASSWORD # Optional — search cache
 SMS_PROVIDER (+ TWILIO_*)              # Optional — SMS is log-only when unset
 ```
 
+**Launch membership**: `AuthService.register` and `joinAsMember` (business account becoming a member) give every new member Gold until paid plans roll out: `user.membership = LAUNCH_MEMBERSHIP_TIER` (`premium.service.ts`) plus `PremiumService.grantLaunchMembership` → an active `user_subscriptions` row on the Gold plan with no end date (tier-gated features such as `GET /matches/userx` read that table). Skipped when the member already has an active subscription; a failure is logged and never fails registration. Note `user.membership` itself defaults to `platinum` in the entity.
+
 **Birth date match (`GET /matches/user/:id?includeBirthDateMatch=true`)**: returns `birthDateMatchInfo` (HoroscopeService.analyzeMatch, viewer = person A). Works without a saved `matches` row too (response is then just `{ id: null, matchedUserId, birthDateMatchInfo }`; the other member must be active and not blocked); without the flag a missing match is still 404. Same-gender pairs get `null` and no AI call. Readings are saved in `birth_date_match_reports` (pair stored sorted + sha256 of both members' birth details), so both members see one stable score; a profile update that changes a horoscope input (dob, time/place of birth, rashi, nakshatra, manglik, name, gender, horoscope doc) marks them inactive. A busy provider (503/429) is retried once.
 
 ## Deployment
