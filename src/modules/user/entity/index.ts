@@ -11,3 +11,4 @@ export { UserSubscription } from './user-subscription.entity';
 export { HoroscopeCompatibilityReport } from './horoscope-compatibility-report.entity';
 export { BirthDateMatchReport } from './birth-date-match-report.entity';
 export { MobileVerificationOtp } from './mobile-verification-otp.entity';
+export { AiReportTranslation } from './ai-report-translation.entity';

@@ -116,7 +116,7 @@ describe('MatchesService.getMatchesByUsers — birthDateMatchInfo', () => {
     const { service, matchRepo } = setup();
     matchRepo.findOne.mockResolvedValue(null);
     const res: any = await service.getMatchesByUsers('me', 'them', true);
-    expect(res).toEqual({ id: null, matchedUserId: 'them', birthDateMatchInfo: reading });
+    expect(res).toMatchObject({ id: null, matchedUserId: 'them', birthDateMatchInfo: reading });
   });
 
   it('no saved match: an unknown/inactive or blocked member, or yourself, is a 404', async () => {
@@ -221,5 +221,46 @@ describe('AiTextService.resolveProvider', () => {
   it('model comes from the env variable when set, else the default', () => {
     expect(service({ HOROSCOPE_GEMINI_MODEL: 'gemini-x' }).modelFor('gemini', 'HOROSCOPE_GEMINI_MODEL')).toBe('gemini-x');
     expect(service({}).modelFor('claude', 'HOROSCOPE_CLAUDE_MODEL')).toBe('claude-sonnet-4-5');
+  });
+});
+
+describe('MatchesService.getMatchesByUsers — report language', () => {
+  const withTranslation = (translate: jest.Mock, prefs?: any) => {
+    const base = setup();
+    const translation: any = {
+      translate,
+      info: (requested: string, language: string) => ({ requested, language, translated: language !== 'en' }),
+    };
+    (base.service as any).reportTranslation = translation;
+    (base.service as any).preferencesRepo = prefs;
+    return base.service;
+  };
+
+  it('?lang=ta returns the translated reading with its language', async () => {
+    const translate = jest.fn(async (_s, _id, report) => ({ ...report, summary: 'தமிழ்' }));
+    const res: any = await withTranslation(translate).getMatchesByUsers('me', 'them', true, 'ta');
+    expect(res.birthDateMatchInfo).toMatchObject({ compatibilityScore: 78, summary: 'தமிழ்' });
+    expect(res.reportLanguage).toMatchObject({ language: 'ta', translated: true });
+  });
+
+  it('uses the saved report language when no ?lang is sent', async () => {
+    const translate = jest.fn(async (_s, _id, report) => report);
+    const prefs = { findOne: jest.fn().mockResolvedValue({ reportLanguage: 'ta' }) };
+    await withTranslation(translate, prefs).getMatchesByUsers('me', 'them', true);
+    expect(translate).toHaveBeenCalledWith('birth_date', null, reading, 'ta');
+  });
+
+  it('English needs no translation', async () => {
+    const translate = jest.fn();
+    const res: any = await withTranslation(translate).getMatchesByUsers('me', 'them', true, 'en');
+    expect(translate).not.toHaveBeenCalled();
+    expect(res.reportLanguage).toMatchObject({ language: 'en' });
+  });
+
+  it('falls back to English when translating fails', async () => {
+    const translate = jest.fn().mockRejectedValue(new Error('quota'));
+    const res: any = await withTranslation(translate).getMatchesByUsers('me', 'them', true, 'ta');
+    expect(res.birthDateMatchInfo).toEqual(reading);
+    expect(res.reportLanguage).toMatchObject({ language: 'en', requested: 'ta' });
   });
 });
