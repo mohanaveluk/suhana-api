@@ -17,8 +17,8 @@ import { LEGACY_NAVIGATION_THEME_MAP, NAVIGATION_THEME_IDS } from './preferences
  */
 function setup(seed: { userId: string; navigationTheme: string; appearanceMode: string }[] = []) {
   const rows = seed.map((r, i) => ({ id: String(i + 1), ...r, createdAt: new Date(), updatedAt: new Date('2026-01-01T00:00:00Z') }));
-  const colToProp: Record<string, 'navigationTheme' | 'appearanceMode'> = {
-    navigation_theme: 'navigationTheme', appearance_mode: 'appearanceMode',
+  const colToProp: Record<string, 'navigationTheme' | 'appearanceMode' | 'reportLanguage'> = {
+    navigation_theme: 'navigationTheme', appearance_mode: 'appearanceMode', report_language: 'reportLanguage',
   };
   const upserts: any[] = [];
   const qb = () => {
@@ -51,7 +51,7 @@ function setup(seed: { userId: string; navigationTheme: string; appearanceMode: 
 describe('UserPreferencesService', () => {
   it('returns the defaults (Aurora Signature + System) when the user has no row, without creating one', async () => {
     const { svc, rows } = setup();
-    expect(await svc.get('u1')).toEqual({ navigationTheme: 'aurora-classic', appearanceMode: 'system', updatedAt: null });
+    expect(await svc.get('u1')).toEqual({ navigationTheme: 'aurora-classic', appearanceMode: 'system', reportLanguage: null, updatedAt: null });
     expect(rows).toHaveLength(0);
   });
 
@@ -182,5 +182,14 @@ describe('UserPreferencesController', () => {
     await svc.update('me', { navigationTheme: 'peacock-heritage', userId: 'victim' } as any);
     expect(rows.find((r) => r.userId === 'victim')).toMatchObject({ navigationTheme: 'sapphire-elegance' });
     expect(rows.find((r) => r.userId === 'me')).toMatchObject({ navigationTheme: 'peacock-heritage' });
+  });
+});
+
+describe('UserPreferencesService — report language', () => {
+  it('saves a supported report language and ignores an unknown one', async () => {
+    const { svc } = setup();
+    expect(await svc.update('u1', { reportLanguage: 'ta' } as any)).toMatchObject({ reportLanguage: 'ta' });
+    expect(await svc.update('u1', { reportLanguage: 'xx' } as any)).toMatchObject({ reportLanguage: 'ta' });
+    expect(await svc.update('u1', { reportLanguage: 'en' } as any)).toMatchObject({ reportLanguage: 'en' });
   });
 });

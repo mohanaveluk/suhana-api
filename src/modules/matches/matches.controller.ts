@@ -8,6 +8,10 @@ import { MatchesService } from './matches.service';
 import { GenerateMatchesDto, UpdateMatchStatusDto } from './dto/match.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 
+const REPORT_LANG_DOC =
+  'Language of the AI report text (en, ta…). Defaults to the member\'s report language preference, then English. ' +
+  'Scores never change; the response carries reportLanguage { language, translated, note, languages }.';
+
 @ApiTags('matches')
 @ApiBearerAuth('JWT-auth')
 @UseGuards(JwtAuthGuard)
@@ -39,21 +43,28 @@ export class MatchesController {
       'Also return birthDateMatchInfo: an AI horoscope reading of the two birth dates (HoroscopeService.analyzeMatch). ' +
       'It is null when not requested, when a date of birth is missing, or when the AI call fails.',
   })
+  @ApiQuery({ name: 'lang', required: false, description: REPORT_LANG_DOC })
   @ApiResponse({ status: 200, description: 'List of matches' })
   getMatcheByUser(
     @Request() req: any,
     @Param('matchUserId') matchUserId: string,
     @Query('includeBirthDateMatch') includeBirthDateMatch?: string,
+    @Query('lang') lang?: string,
   ) {
     const include = includeBirthDateMatch === 'true' || includeBirthDateMatch === '1';
-    return this.matchesService.getMatchesByUsers(req.user.id, matchUserId, include);
+    return this.matchesService.getMatchesByUsers(req.user.id, matchUserId, include, lang);
   }
 
   @Get('userx/:matchUserId')
   @ApiOperation({ summary: 'Get all matches for the current user' })
+  @ApiQuery({ name: 'lang', required: false, description: REPORT_LANG_DOC })
   @ApiResponse({ status: 200, description: 'List of matches' })
-  getAIMatchesByUser(@Request() req: any, @Param('matchUserId') matchUserId: string) {
-    return this.matchesService.getAIMatchesByUsers(req.user.id, matchUserId);
+  getAIMatchesByUser(
+    @Request() req: any,
+    @Param('matchUserId') matchUserId: string,
+    @Query('lang') lang?: string,
+  ) {
+    return this.matchesService.getAIMatchesByUsers(req.user.id, matchUserId, lang);
   }
 
   // Declared before ':id' so "compatibility" isn't captured as a match id.

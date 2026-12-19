@@ -10,6 +10,9 @@ import { In, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { OnEvent } from '@nestjs/event-emitter';
 import Anthropic from '@anthropic-ai/sdk';
 import { BirthDateMatchReport, HoroscopeCompatibilityReport, Match, Profile, User, UserSubscription } from '../user/entity';
+import { UserPreferences } from '../settings/entity/user-preferences.entity';
+import { isReportLanguage } from '../../shared/astrology/astrology-terms';
+import { ReportLanguageInfo, ReportSource, ReportTranslationService } from './report-translation.service';
 import { createHash } from 'crypto';
 import { Interest } from '../interests/entity/interest.entity';
 import { EDUCATION_TIER } from './matches-lookup';
@@ -100,14 +103,17 @@ export class MatchesService {
     @Optional() private readonly aiText?: AiTextService,
     @Optional() @InjectRepository(BirthDateMatchReport)
     private readonly birthDateReportRepo?: Repository<BirthDateMatchReport>,
+    @Optional() private readonly reportTranslation?: ReportTranslationService,
+    @Optional() @InjectRepository(UserPreferences)
+    private readonly preferencesRepo?: Repository<UserPreferences>,
   ) {}
 
   /** Birth-date match results by pair + birth details; `null` remembers a recent failure. */
   private readonly birthDateMatchCache = new Map<
     string,
-    { value: HoroscopeMatchResult | null; expiresAt: number }
+    { value: SavedBirthDateMatch | null; expiresAt: number }
   >();
-  private readonly birthDateMatchInFlight = new Map<string, Promise<HoroscopeMatchResult | null>>();
+  private readonly birthDateMatchInFlight = new Map<string, Promise<SavedBirthDateMatch | null>>();
 
   async generateMatches(userId: string, count = 4) {
     const user = await this.userRepo.findOne({
@@ -592,7 +598,7 @@ export class MatchesService {
    * it as `birthDateMatchInfo`. That is `null` when not asked for, when either member has no date
    * of birth, or when the AI call fails (out of credit, timeout…) — the match itself is always returned.
    */
-  async getMatchesByUsers(userId: string, matchedUserId: string, includeBirthDateMatch = false) {
+  async getMatchesByUsers(userId: string, matchedUserId: string, includeBirthDateMatch = false, lang?: string) {
     const match = await this.matchRepo.findOne({
       where: [
         { userId: userId, matchedUserId: matchedUserId },
@@ -615,15 +621,64 @@ export class MatchesService {
       return {
         id: null,
         matchedUserId,
-        birthDateMatchInfo: await this.getBirthDateMatchInfo(userId, matchedUserId),
+        ...(await this.birthDateMatchInLanguage(userId, matchedUserId, lang)),
       };
     }
 
     if (!includeBirthDateMatch) {
       return { ...this.formatMatch(match), birthDateMatchInfo: null };
     }
-    const birthDateMatchInfo = await this.getBirthDateMatchInfo(userId, matchedUserId);
-    return { ...this.formatMatch(match), birthDateMatchInfo };
+    return { ...this.formatMatch(match), ...(await this.birthDateMatchInLanguage(userId, matchedUserId, lang)) };
+  }
+
+  /** The birth-date reading in the member's report language, with what language it came back in. */
+  private async birthDateMatchInLanguage(userId: string, matchedUserId: string, lang?: string) {
+    const language = await this.resolveReportLanguage(userId, lang);
+    const saved = await this.getBirthDateMatchInfo(userId, matchedUserId);
+    const { report, reportLanguage } = await this.inReportLanguage(
+      'birth_date', saved?.id ?? null, saved?.value ?? null, language,
+    );
+    return { birthDateMatchInfo: report as HoroscopeMatchResult | null, reportLanguage };
+  }
+
+  /**
+   * `lang` when it is a supported report language, else the member's saved report language,
+   * else English.
+   */
+  async resolveReportLanguage(userId: string, lang?: string | null): Promise<string> {
+    if (isReportLanguage(lang)) return lang;
+    try {
+      const row = await this.preferencesRepo?.findOne({ where: { userId }, select: ['id', 'reportLanguage'] });
+      return isReportLanguage(row?.reportLanguage) ? row!.reportLanguage! : 'en';
+    } catch {
+      return 'en';
+    }
+  }
+
+  /**
+   * `report` in `language` (translated and saved once per report + language). When translating
+   * fails the English report is returned and `reportLanguage.language` says 'en'.
+   */
+  private async inReportLanguage(
+    source: ReportSource,
+    sourceId: string | null,
+    report: Record<string, any> | null,
+    language: string,
+  ): Promise<{ report: Record<string, any> | null; reportLanguage: ReportLanguageInfo | null }> {
+    const info = (actual: string) => this.reportTranslation?.info(language, actual) ?? null;
+    // Nothing to translate: no report, English asked for, or the AI's answer wasn't valid JSON.
+    if (!report || language === 'en' || !this.reportTranslation || 'raw' in report) {
+      return { report, reportLanguage: info('en') };
+    }
+    try {
+      return { report: await this.reportTranslation.translate(source, sourceId, report, language), reportLanguage: info(language) };
+    } catch (err) {
+      this.logger.error(
+        `Translating ${source} report to ${language} failed: ${err instanceof Error ? err.message : String(err)}`,
+        MatchesService.name,
+      );
+      return { report, reportLanguage: info('en') };
+    }
   }
 
   /** Another active member who hasn't blocked (and isn't blocked by) the caller. */
@@ -644,7 +699,7 @@ export class MatchesService {
   private async getBirthDateMatchInfo(
     userId: string,
     matchedUserId: string,
-  ): Promise<HoroscopeMatchResult | null> {
+  ): Promise<SavedBirthDateMatch | null> {
     if (!this.horoscopeService) return null;
     try {
       const [me, partner] = await Promise.all([
@@ -704,21 +759,23 @@ export class MatchesService {
     userTwoId: string,
     inputKey: string,
     dto: MatchHoroscopeDto,
-  ): Promise<HoroscopeMatchResult | null> {
+  ): Promise<SavedBirthDateMatch | null> {
     if (this.birthDateReportRepo) {
       const saved = await this.birthDateReportRepo.findOne({
         where: { userOneId, userTwoId, inputKey, isActive: true },
         order: { createdAt: 'DESC' },
       });
-      if (saved?.report) return saved.report as HoroscopeMatchResult;
+      if (saved?.report) return { id: saved.id ?? null, value: saved.report as HoroscopeMatchResult };
     }
 
     const value = await this.runBirthDateMatch(dto);
-    if (value && this.birthDateReportRepo) {
+    if (!value) return null;
+    if (this.birthDateReportRepo) {
       try {
-        await this.birthDateReportRepo.save(
+        const row = await this.birthDateReportRepo.save(
           this.birthDateReportRepo.create({ userOneId, userTwoId, inputKey, report: value }),
         );
+        return { id: row?.id ?? null, value };
       } catch (err) {
         // Still show the reading; it just gets generated again next time.
         this.logger.error(
@@ -727,7 +784,7 @@ export class MatchesService {
         );
       }
     }
-    return value;
+    return { id: null, value };
   }
 
   private async runBirthDateMatch(dto: MatchHoroscopeDto): Promise<HoroscopeMatchResult | null> {
@@ -768,7 +825,7 @@ export class MatchesService {
     }
   }
 
-  private rememberBirthDateMatch(key: string, value: HoroscopeMatchResult | null) {
+  private rememberBirthDateMatch(key: string, value: SavedBirthDateMatch | null) {
     if (this.birthDateMatchCache.size >= BIRTH_DATE_MATCH_CACHE_MAX) {
       const oldest = this.birthDateMatchCache.keys().next().value;
       if (oldest !== undefined) this.birthDateMatchCache.delete(oldest);
@@ -820,7 +877,7 @@ export class MatchesService {
     return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
   }
 
-  async getAIMatchesByUsers(userId: string, matchedUserId: string) {
+  async getAIMatchesByUsers(userId: string, matchedUserId: string, lang?: string) {
     const subscription = await this.userSubscriptionRepo.findOne({
       where: { userId, status: 'active' },
     });
@@ -881,8 +938,10 @@ export class MatchesService {
     );
 
     let horoscopeReport: Record<string, any>;
+    let reportId: string | null = null;
     if (cached) {
       horoscopeReport = cached.report;
+      reportId = cached.id ?? null;
     } else {
       horoscopeReport = await this.analyzeHoroscopeCompatibility(
         { name: currentUser.profile.firstName, ...userOneHoroscope },
@@ -890,7 +949,7 @@ export class MatchesService {
       );
 
       // A failed AI call returns nothing; don't cache that as the pair's report.
-      if (horoscopeReport) await this.horoscopeReportRepo.save(
+      if (horoscopeReport) reportId = (await this.horoscopeReportRepo.save(
         this.horoscopeReportRepo.create({
           userOneId: userId,
           userTwoId: matchedUserId,
@@ -902,8 +961,11 @@ export class MatchesService {
           userTwoPlaceOfBirth: userTwoHoroscope.placeOfBirth,
           report: horoscopeReport,
         }),
-      );
+      ))?.id ?? null;
     }
+
+    const language = await this.resolveReportLanguage(userId, lang);
+    const inLanguage = await this.inReportLanguage('horoscope', reportId, horoscopeReport, language);
 
     return {
       profiles: {
@@ -911,7 +973,8 @@ export class MatchesService {
         userTwo: this.formatProfileWithHoroscope(matchedUser),
       },
       match: match ? this.formatMatch(match) : null,
-      horoscopeReport,
+      horoscopeReport: inLanguage.report,
+      reportLanguage: inLanguage.reportLanguage,
       fromCache: !!cached,
     };
   }
@@ -1867,6 +1930,12 @@ export class MatchesService {
         : null,
     };
   }
+}
+
+/** A birth-date reading and the id of its saved row (null when it could not be saved). */
+interface SavedBirthDateMatch {
+  id: string | null;
+  value: HoroscopeMatchResult;
 }
 
 /** Cached horoscope result for one pair (see MatchesService.getCachedHoroscopeSummaries). */
