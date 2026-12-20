@@ -280,10 +280,13 @@ export class MatchesService {
     let applied = false;
     // Text preferences are compared in normalised form on both sides, so
     // "Master's" / "masters" / "MASTER" all line up with a stored "Master's".
-    const list = (v?: string[]) =>
-      Array.isArray(v)
-        ? [...new Set(v.map((x) => this.normalizePrefText(x)).filter(Boolean))]
-        : [];
+    // 'Any' (offered by the register and edit-profile pickers) means no
+    // preference for that field, so a list containing it applies no filter.
+    const list = (v?: string[]) => {
+      if (!Array.isArray(v)) return [];
+      const values = [...new Set(v.map((x) => this.normalizePrefText(x)).filter(Boolean))];
+      return values.includes('any') ? [] : values;
+    };
 
     const min = Number(prefs.ageRange?.min);
     const max = Number(prefs.ageRange?.max);

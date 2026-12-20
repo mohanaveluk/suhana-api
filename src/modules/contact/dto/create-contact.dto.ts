@@ -1,5 +1,6 @@
 import { IsEmail, IsNotEmpty, IsOptional, Matches, MinLength } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateContactDto {
   @ApiProperty({
@@ -7,15 +8,14 @@ export class CreateContactDto {
     description: 'first name of the contact',
   })
   @IsNotEmpty()
-  @MinLength(3)
+  @MinLength(2)
   firstName: string;
 
   @ApiProperty({
     example: 'Doe',
-    description: 'last name of the contact',
+    description: 'last name of the contact (an initial is fine)',
   })
   @IsNotEmpty()
-  @MinLength(3)
   lastName: string;
 
 
@@ -34,15 +34,24 @@ export class CreateContactDto {
   )
   email: string;
 
-  @ApiProperty({
-    example: '+11234567890',
-    description: 'US mobile number with country code',
+  // Optional (the column is nullable). Blank, null or missing is stored as
+  // null; a number, when given, must be an Indian 10-digit mobile — the same
+  // rule as the website and the app. Spaces, dashes and a +91 / 0 prefix are
+  // tolerated and removed.
+  @ApiPropertyOptional({
+    example: '9876543210',
+    description: 'Mobile number (optional, Indian 10-digit)',
   })
-  @IsNotEmpty()
-  // @Matches(/^\+[0-9][7,14]{10}$/, {
-  //   message: 'Mobile number must be in format: +1XXXXXXXXXX (10 digits after country code)'
-  // })
-  mobile: string;
+  @Transform(({ value }) => {
+    if (value === null || value === undefined) return undefined;
+    const digits = String(value).replace(/[\s()-]/g, '').replace(/^(\+91|0)(?=\d{10}$)/, '');
+    return digits === '' ? undefined : digits;
+  })
+  @IsOptional()
+  @Matches(/^[6-9]\d{9}$/, {
+    message: 'Please enter a valid 10-digit mobile number, or leave it blank',
+  })
+  mobile?: string;
 
   @ApiProperty({
     example: 'I would like to inquire about your services...',
