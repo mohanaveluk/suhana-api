@@ -24,6 +24,7 @@ import { PersonalityService } from '../personality/personality.service';
 import { MASKED_MOBILE, toSafeUser, UserAudience } from 'src/shared/utils/safe-user.util';
 import { isBlockedBetween, notBlockedWithViewerSql } from 'src/shared/utils/member-blocks.util';
 import { shareMediaProfileEmailTemplateV2, shareProfileEmailTemplateV2, ShareProfileV2Params } from 'src/shared/email/templates/share-profilev2.email.template';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 
 @Injectable()
@@ -323,7 +324,29 @@ export class ProfilesService {
     return response;
   }
 
+  /** Everything a member types that others can read. */
+  private assertCleanProfile(dto: UpdateProfileDto): void {
+    const typed = dto as any;
+    assertCleanText({
+      'your name': [dto.firstName, dto.lastName],
+      'About me': dto.aboutMe,
+      'your education details': [dto.education?.level, dto.education?.field, dto.education?.institution],
+      'your work details': [dto.occupation?.title, dto.occupation?.company],
+      'your location': [
+        dto.location?.city, dto.location?.state, dto.location?.country, dto.location?.addressLine1, dto.location?.addressLine2,
+      ],
+      'your family details': [
+        dto.familyDetails?.fatherName, dto.familyDetails?.motherName, dto.familyDetails?.fatherOccupation,
+        dto.familyDetails?.motherOccupation, dto.familyDetails?.brothers, dto.familyDetails?.sisters,
+        dto.familyDetails?.familyValues, dto.familyDetails?.familyPreferenceNote,
+      ],
+      'your interests and preferences': [typed.interests, typed.lifestyleHabits, typed.partnerExpectations].flat(),
+      'your community details': [dto.religion, dto.caste, dto.motherTongue],
+    });
+  }
+
   async update(userId: string, domain: string, dto: UpdateProfileDto) {
+    this.assertCleanProfile(dto);
     try {
       const user = await this.userRepo.findOne({
         where: { id: userId, temp_guid: dto.tempGuid},

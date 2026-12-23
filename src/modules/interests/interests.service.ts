@@ -16,6 +16,7 @@ import { AuditEventType } from '../audit/enums/audit-event-type.enum';
 import { AuditEntityType } from '../audit/enums/audit-entity-type.enum';
 import { UserSettings } from '../settings/entity/user-settings.entity';
 import { toSafeUser } from 'src/shared/utils/safe-user.util';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 /** Anti-spam cap on interests a member can send in any 24-hour window. */
 export const MAX_INTERESTS_PER_DAY = 50;
@@ -73,6 +74,7 @@ export class InterestsService {
     if (fromUserId === toUserId) {
       throw new BadRequestException('Cannot send interest to yourself');
     }
+    assertCleanText({ 'your message': message });
 
     const existing = await this.interestRepo.findOne({ where: { fromUserId, toUserId } });
     if (existing && existing.status !== 'withdrawn') {

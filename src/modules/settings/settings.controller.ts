@@ -68,7 +68,7 @@ export class SettingsController {
   // PATCH /settings/me/delete
   @Patch('me/delete')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Delete account — sets is_active to 0 and is_email_verified to false.' })
+  @ApiOperation({ summary: 'Delete account — closed at once, then permanently erased after the retention period (30 days).' })
   @ApiResponse({ status: 200, description: 'Account deleted' })
   @ApiResponse({ status: 404, description: 'User not found' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })

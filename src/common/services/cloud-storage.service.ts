@@ -187,6 +187,34 @@ export class CloudStorageService {
     }
   }
 
+  /** Object path of a URL in our own bucket, or null for anything else. */
+  ownObjectPath(url: string | null | undefined): string | null {
+    const root = `https://storage.googleapis.com/${this.bucketName}/`;
+    if (!url?.startsWith(root)) return null;
+    const path = url.slice(root.length);
+    return path && !path.includes('..') ? path : null;
+  }
+
+  publicUrl(path: string): string {
+    return `https://storage.googleapis.com/${this.bucketName}/${path}`;
+  }
+
+  /** Paths of every object under a prefix. An empty prefix (the whole bucket) is refused. */
+  async listObjects(prefix: string): Promise<string[]> {
+    if (!prefix) throw new Error('A folder prefix is required');
+    const [files] = await this.storage.bucket(this.bucketName).getFiles({ prefix });
+    return files.map((f) => f.name);
+  }
+
+  /**
+   * Deletes one object by path. Unlike deleteFile, a failure is thrown, so the caller can keep
+   * its record and try again. An object that is already gone is fine.
+   */
+  async deleteObject(path: string): Promise<void> {
+    if (!path) throw new Error('An object path is required');
+    await this.storage.bucket(this.bucketName).file(path).delete({ ignoreNotFound: true });
+  }
+
   private extractFileNameFromUrl(url: string): string | null {
     try {
       const urlParts = url.split('/');

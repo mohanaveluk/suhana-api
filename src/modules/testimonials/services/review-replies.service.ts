@@ -9,6 +9,7 @@ import { ReplyStatus, ReviewStatus } from '../enums/testimonial.enums';
 import { AuditEmitter } from '../../audit/audit.emitter';
 import { AuditEventType } from '../../audit/enums/audit-event-type.enum';
 import { AuditEntityType } from '../../audit/enums/audit-entity-type.enum';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 interface ReplyAuthor {
   userId?: string;
@@ -33,6 +34,7 @@ export class ReviewRepliesService {
     dto: CreateReplyDto,
     parentReplyId?: string,
   ): Promise<ReviewReply> {
+    assertCleanText({ 'your reply': dto.replyText });
     const review = await this.reviewRepo.findById(reviewId);
     if (!review || review.status !== ReviewStatus.APPROVED) {
       throw new NotFoundException('Review not found');

@@ -123,7 +123,7 @@ describe('AuthService – login OTC', () => {
   });
 
   it('providers app: suspended accounts still get only the generic answer (status not revealed)', async () => {
-    const { svc, emailService, accountRoles } = setup({ ...emailOnlyUser, is_active: 0 });
+    const { svc, emailService, accountRoles } = setup({ ...emailOnlyUser, is_active: 0, suspended_at: new Date() });
     accountRoles.effectiveRoles.mockResolvedValue(['PROVIDER']);
     const r = await svc.sendLoginOtc('member@example.com', 'providers.test', 'providers');
     expect(r.message).toMatch(/If this account is registered/);
@@ -160,8 +160,8 @@ describe('AuthService – login OTC', () => {
     expect(mail.html).not.toContain('Aurora for Providers');
   });
 
-  it('suspended (inactive) accounts get the generic response and no code — for either app', async () => {
-    const { svc, emailService, loginOtcRepo } = setup({ ...emailOnlyUser, is_active: 0 });
+  it('suspended accounts get the generic response and no code — for either app', async () => {
+    const { svc, emailService, loginOtcRepo } = setup({ ...emailOnlyUser, is_active: 0, suspended_at: new Date() });
     const r = await svc.sendLoginOtc('member@example.com', 'providers.test', 'providers');
     expect(r.message).toMatch(/If this account is registered/);
     expect(emailService.sendEmail).not.toHaveBeenCalled();
@@ -257,5 +257,60 @@ describe('AuthService – retired legacy mobile login', () => {
   it.each(['loginWithMobile', 'validateOTC', 'sendMobileOTC'])('%s answers 410 Gone', async (m) => {
     const { svc } = setup(verifiedUser);
     await expect((svc as any)[m]({ mobile: '+12105551234', code: '123456' })).rejects.toThrow(GoneException);
+  });
+});
+
+describe('AuthService – accounts that are switched off', () => {
+  const password = bcrypt.hashSync('right-password', 4);
+  const off = { ...emailOnlyUser, is_active: 0, is_email_verified: true, is_deleted: false, suspended_at: null as Date | null, password };
+  const signIn = (svc: AuthService, pw = 'right-password') => svc.login({ email: off.email, password: pw } as any, req);
+
+  it('signing in reactivates an account its member deactivated, before the token is issued', async () => {
+    const { svc, userRepo } = setup({ ...off });
+    await expect(signIn(svc)).resolves.toEqual({ accessToken: 'jwt' });
+    expect(userRepo.save).toHaveBeenCalledWith(expect.objectContaining({ is_active: 1 }));
+  });
+
+  it('a wrong password reactivates nothing', async () => {
+    const { svc, userRepo } = setup({ ...off });
+    await expect(signIn(svc, 'wrong')).rejects.toThrow('Password is incorrect');
+    expect(userRepo.save).not.toHaveBeenCalled();
+  });
+
+  it.each([['suspended', { suspended_at: new Date() }], ['suspended but still marked active', { suspended_at: new Date(), is_active: 1 }], ['unverified', { is_email_verified: false }]])(
+    '%s accounts are refused, even with the right password',
+    async (_, change) => {
+      const { svc, userRepo } = setup({ ...off, ...change });
+      await expect(signIn(svc)).rejects.toThrow('User is disabled');
+      expect(userRepo.save).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a sign-in code works the same way: deactivated yes, suspended no', async () => {
+    const code = { id: 'otp-1', email: off.email, codeHash: bcrypt.hashSync('482731', 4), expiresAt: new Date(Date.now() + 60_000), used: false, attemptCount: 0 };
+    const ok = setup({ ...off });
+    ok.loginOtcRepo.findOne.mockResolvedValue(code);
+    await ok.svc.sendLoginOtc(off.email, 'aurora.test');
+    expect(ok.emailService.sendEmail).toHaveBeenCalledTimes(1);
+    await expect(ok.svc.validateLoginOtc({ email: off.email, code: '482731' } as any, req)).resolves.toEqual({ accessToken: 'jwt' });
+    expect(ok.userRepo.save).toHaveBeenCalledWith(expect.objectContaining({ is_active: 1 }));
+
+    const no = setup({ ...off, suspended_at: new Date() });
+    no.loginOtcRepo.findOne.mockResolvedValue(code);
+    await expect(no.svc.validateLoginOtc({ email: off.email, code: '482731' } as any, req)).rejects.toThrow('User is disabled');
+  });
+
+  it('an old verification link does not bring back a deleted or suspended account', async () => {
+    for (const change of [{ is_deleted: true }, { suspended_at: new Date() }]) {
+      const { svc, userRepo } = setup({ ...off, is_email_verified: false, ...change });
+      await expect(svc.verifyEmail({ userGuid: 'u1' } as any)).rejects.toThrow('Invalid verification link');
+      expect(userRepo.save).not.toHaveBeenCalled();
+    }
+  });
+
+  it('an admin switching an account off is a suspension, so signing in cannot undo it', async () => {
+    const { svc } = setup({ ...off, is_active: 1 });
+    await expect(svc.toggleStatus('u1', false)).resolves.toMatchObject({ is_active: 0, suspended_at: expect.any(Date) });
+    await expect(svc.toggleStatus('u1', true)).resolves.toMatchObject({ is_active: 1, suspended_at: null });
   });
 });

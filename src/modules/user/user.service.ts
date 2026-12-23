@@ -2,7 +2,8 @@
 https://docs.nestjs.com/providers#services
 */
 
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { UserRepository } from './user.repository';
@@ -10,6 +11,7 @@ import { User, UserBlock, UserReport } from './entity';
 import { RoleEntity } from './entity/roles.entity';
 import { PREMIUM_TIERS, PREMIUM_TIERS_TEXT, normalizeTier } from 'src/shared/membership/membership-tiers';
 import { EncryptionService } from 'src/shared/services/encryption.service';
+import { MEMBER_REPORTED_EVENT } from './member-reported.event';
 
 /** Fields that must never leave the API, even in admin responses. */
 const SECRET_USER_FIELDS = [
@@ -41,7 +43,8 @@ export class UserService {
         private readonly blockRepo: Repository<UserBlock>,
         @InjectRepository(UserReport)
         private readonly reportRepo: Repository<UserReport>,
-        private readonly encryptionService: EncryptionService
+        private readonly encryptionService: EncryptionService,
+        @Optional() private readonly events?: EventEmitter2,
     ){    }
 
     async validateAccount(uniqueId) {
@@ -211,6 +214,7 @@ export class UserService {
     if (already) return { status: 'error', message: 'You have already reported this member. Our team will review it.' };
     const report = this.reportRepo.create({ reportedByUserId, reportedUserId, reason: reason.trim() });
     await this.reportRepo.save(report);
+    this.events?.emit(MEMBER_REPORTED_EVENT);
     return { status: 'success', message: 'Report submitted. Our team will review it shortly.' };
   }
 

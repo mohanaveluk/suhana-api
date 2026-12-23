@@ -23,6 +23,7 @@ export interface ReplyPreview {
   isDeleted: boolean;
 }
 import { Conversation, Message, Profile, User } from '../user/entity';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 @Injectable()
 export class ChatService {
@@ -220,6 +221,7 @@ export class ChatService {
   }
 
   async sendMessage(conversationId: string, senderId: string, content: string, type = 'text', replyToId?: string) {
+    assertCleanText({ 'your message': content });
     const convo = await this.requireCanMessage(conversationId, senderId);
     const quoted = await this.replyTarget(conversationId, replyToId);
 
@@ -369,6 +371,7 @@ export class ChatService {
       if (!m || hidden) throw new NotFoundException('Message not found');
       if (m.deletedAt) throw new BadRequestException("Deleted messages can't be forwarded.");
       if (m.type === 'system') throw new BadRequestException("This message can't be forwarded.");
+      if (m.type !== 'attachment') assertCleanText({ 'the message you are forwarding': m.content });
     }
     // The caller must take part in every source conversation.
     for (const convId of new Set(sources.map((m) => m!.conversationId))) {

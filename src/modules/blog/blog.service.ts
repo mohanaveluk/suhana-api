@@ -14,6 +14,7 @@ import { SubmitQuestionDto } from './dto/submit-question.dto';
 import { SubscribeDto } from './dto/subscribe.dto';
 import { IndexNowService } from '../seo/indexnow.service';
 import { blogPostPath } from '../seo/seo-url.util';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
  
 @Injectable()
 export class NestBlogService {
@@ -29,6 +30,7 @@ export class NestBlogService {
  
   // CREATE POST
   async createPost(dto: CreatePostDto, authorName?: string): Promise<BlogPost> {
+    assertCleanText({ 'your article': [dto.title, dto.excerpt, dto.content_html, dto.author_name] });
     const catLabelMap: Record<string, string> = {
       guide:'Guide', vote:'Voting', party:'Party',
       suhana:'suhana', tips:'Tips', news:'News',
@@ -209,6 +211,7 @@ export class NestBlogService {
   }
  
   async addComment(postId: string, body: any) {
+    assertCleanText({ 'your comment': [body.text, body.name] });
     const name = body.name?.trim() || 'Anonymous';
     const initials = name.split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0,2);
     const colors = ['#4f46e5','#0d9488','#f59e0b','#059669','#7c3aed'];
@@ -245,6 +248,7 @@ export class NestBlogService {
   }
  
   async saveUserQuestion(body: SubmitQuestionDto) {
+    assertCleanText({ 'your question': [body.question, body.askerName] });
     const q = this.questionRepo.create({
       question: body.question,
       asker_name: body.askerName || 'Anonymous',

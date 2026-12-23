@@ -16,6 +16,7 @@ import { MatchSourceType } from './enums/match-source-type.enum';
 import { MatchFixedStatus } from './enums/match-fixed-status.enum';
 import { VerificationMethod } from './enums/verification-method.enum';
 import { ProfileStatus } from '../user/enums/profile-status.enum';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 export interface VerifyResult {
   message: string;
@@ -36,6 +37,7 @@ export class MatchFixedService {
   // ---------------------------------------------------------------------------
 
   async createMatchFixed(userId: string, dto: CreateMatchFixedDto): Promise<MatchFixed> {
+    assertCleanText({ 'your story': [dto.successStory, dto.partnerName, dto.partnerProfession, dto.partnerLocation] });
     this.validateSourceRequirements(dto);
 
     const existing = await this.matchFixedRepo.findOne({
@@ -68,6 +70,7 @@ export class MatchFixedService {
   }
 
   async updateMatchFixed(id: string, userId: string, dto: UpdateMatchFixedDto): Promise<MatchFixed> {
+    assertCleanText({ 'your story': [dto.successStory, dto.partnerName, dto.partnerProfession, dto.partnerLocation] });
     const matchFixed = await this.findOwnedRecord(id, userId);
 
     if (dto.matchSourceType) {

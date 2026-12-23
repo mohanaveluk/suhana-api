@@ -17,6 +17,7 @@ import { PaginatedResult } from 'src/common/dto/pagination.dto';
 import { AuditEmitter } from '../../audit/audit.emitter';
 import { AuditEventType } from '../../audit/enums/audit-event-type.enum';
 import { AuditEntityType } from '../../audit/enums/audit-entity-type.enum';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 export interface ReviewAuthor {
   userId: string;
@@ -37,6 +38,7 @@ export class ReviewsService {
 
   // ── Create (BR1: authenticated) ────────────────────────────────────────────
   async create(userId: string, dto: CreateReviewDto): Promise<UserReview> {
+    assertCleanText({ 'your review': [dto.title, dto.reviewText] });
     const sentiment = await this.sentiment.analyzeReview(dto.title, dto.reviewText);
 
     const review = this.reviewRepo.create({
@@ -72,6 +74,7 @@ export class ReviewsService {
 
   // ── Update (BR2: only while PENDING; owner only) ───────────────────────────
   async update(userId: string, id: string, dto: UpdateReviewDto): Promise<UserReview> {
+    assertCleanText({ 'your review': [dto.title, dto.reviewText] });
     const review = await this.getOwnedReview(userId, id);
     if (review.status !== ReviewStatus.PENDING) {
       throw new ForbiddenException('Only pending reviews can be edited.');
