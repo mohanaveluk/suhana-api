@@ -4,6 +4,9 @@ import { Repository } from 'typeorm';
 import { UserSettings } from './entity/user-settings.entity';
 import { NotificationsDto, PrivacyDto, UpdateSettingsDto } from './dto/settings.dto';
 import { User } from '../user/entity/user.entity';
+import { AuditEmitter } from '../audit/audit.emitter';
+import { AuditEventType } from '../audit/enums/audit-event-type.enum';
+import { AuditEntityType } from '../audit/enums/audit-entity-type.enum';
 
 @Injectable()
 export class SettingsService {
@@ -12,6 +15,7 @@ export class SettingsService {
     private readonly settingsRepo: Repository<UserSettings>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    private readonly auditEmitter: AuditEmitter,
   ) {}
 
   // ── Helpers ────────────────────────────────────────────────────────────────
@@ -109,6 +113,13 @@ export class SettingsService {
 
       user.is_active = 0;
       await this.userRepo.save(user);
+      this.auditEmitter.emit({
+        eventType: AuditEventType.ACCOUNT_DEACTIVATED,
+        entityType: AuditEntityType.USER,
+        entityId: userId,
+        userId,
+        description: 'Account deactivated by the member',
+      });
 
       return { message: 'Account deactivated successfully. You can reactivate at any time.' };
     } catch (err) {
@@ -124,7 +135,16 @@ export class SettingsService {
 
       user.is_active = 0;
       user.is_deleted = true;
+      // Starts the retention period; AccountErasureService erases the account when it ends.
+      user.deleted_at = user.deleted_at ?? new Date();
       await this.userRepo.save(user);
+      this.auditEmitter.emit({
+        eventType: AuditEventType.ACCOUNT_DELETED,
+        entityType: AuditEntityType.USER,
+        entityId: userId,
+        userId,
+        description: 'Account deleted by the member',
+      });
 
       return { message: 'Account deleted successfully.' };
     } catch (err) {

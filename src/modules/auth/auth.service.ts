@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, BadRequestException, NotFoundException, InternalServerErrorException, HttpException, GoneException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { Injectable, Optional, UnauthorizedException, BadRequestException, NotFoundException, InternalServerErrorException, HttpException, GoneException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -46,6 +46,11 @@ import { AccountRolesService } from '../account-roles/account-roles.service';
 import { PremiumService } from '../premium/premium.service';
 import { AccountRole, AccountRoleSource, AppTarget } from '../account-roles/account-role.enum';
 import { JoinAsMemberDto } from './dto/join-as-member.dto';
+import { canReactivateBySignIn } from 'src/shared/utils/account-state.util';
+import { AuditEmitter } from '../audit/audit.emitter';
+import { AuditEventType } from '../audit/enums/audit-event-type.enum';
+import { AuditEntityType } from '../audit/enums/audit-entity-type.enum';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 
 @Injectable()
@@ -78,9 +83,11 @@ export class AuthService {
     private otpDelivery: OtpDeliveryService,
     private readonly accountRoles: AccountRolesService,
     private readonly premiumService: PremiumService,
+    @Optional() private readonly auditEmitter?: AuditEmitter,
   ) {}
 
   async register(registerDto: RegisterDto, domain: string) : Promise<Record<string, any>> {
+    assertCleanText({ 'your name': [registerDto.firstName, registerDto.lastName] });
     try {
 
       const existingUser = await this.userRepository.findOne({
@@ -123,6 +130,10 @@ export class AuthService {
         unverifiedUser.verification_code_expiry = verificationCodeExpiry;
         unverifiedUser.is_email_verified = false;
         unverifiedUser.is_active = 0;
+        // A deleted account that never verified its email is being registered again: without
+        // this it could not sign in, and the erasure job would remove the new registration.
+        unverifiedUser.is_deleted = false;
+        unverifiedUser.deleted_at = null;
         unverifiedUser.temp_guid = uuidv4();
         unverifiedUser.membership = this.premiumService.defaultTier();
       }
@@ -251,6 +262,10 @@ export class AuthService {
       throw new BadRequestException('Invalid verification link');
     }
 
+    if (user.is_deleted || user.suspended_at) {
+      throw new BadRequestException('Invalid verification link');
+    }
+
     if (user.is_email_verified) {
       return { message: 'Email already verified' };
     }
@@ -304,7 +319,9 @@ export class AuthService {
       throw new NotFoundException('Oops, Invalid User Id.');
     }
 
-    if (user.is_active == 0 || !user.is_email_verified) {
+    // An account the member deactivated goes on to the password check and is switched back on below.
+    const reactivate = canReactivateBySignIn(user);
+    if (user.suspended_at || (user.is_active == 0 && !reactivate) || !user.is_email_verified) {
       throw new UnauthorizedException('Oops, User is disabled or email is not verified.');
     }
 
@@ -354,7 +371,13 @@ export class AuthService {
     );
 
     user.last_login = loginTime;
-    this.userRepository.save(user);
+    if (reactivate) {
+      // Awaited: the new token is refused until the account is active again.
+      this.reactivate(user);
+      await this.userRepository.save(user);
+    } else {
+      this.userRepository.save(user);
+    }
     /*const payload = { 
       sub: user.uguid, 
       email: user.email,
@@ -417,7 +440,7 @@ export class AuthService {
 
     // Only issue a code to a real, active, verified account — but never reveal
     // which of these conditions failed.
-    if (!user || user.is_active === 0 || !user.is_email_verified) {
+    if (!user || user.suspended_at || (user.is_active === 0 && !canReactivateBySignIn(user)) || !user.is_email_verified) {
       return { message: genericMessage };
     }
 
@@ -465,6 +488,19 @@ export class AuthService {
 
     this.logger.debug(`Login OTC issued for user ${user.id} via ${channel}`);
     return { message: genericMessage };
+  }
+
+  /** Switches a member-deactivated account back on. The caller has proved who they are, and saves the user. */
+  private reactivate(user: User): void {
+    user.is_active = 1;
+    user.updated_at = new Date();
+    this.auditEmitter?.emit({
+      eventType: AuditEventType.ACCOUNT_REACTIVATED,
+      entityType: AuditEntityType.USER,
+      entityId: user.id,
+      userId: user.id,
+      description: 'Account reactivated by signing in',
+    });
   }
 
   /** True when OTP_RESEND_MAX codes were already issued for this email in the window. */
@@ -527,7 +563,8 @@ export class AuthService {
       where: { email: dto.email, is_deleted: false },
       relations: ['role'],
     });
-    if (!user || user.is_active === 0 || !user.is_email_verified) {
+    const reactivate = !!user && canReactivateBySignIn(user);
+    if (!user || user.suspended_at || (user.is_active === 0 && !reactivate) || !user.is_email_verified) {
       throw new UnauthorizedException('Oops, User is disabled or email is not verified.');
     }
 
@@ -548,6 +585,7 @@ export class AuthService {
       req.headers['user-agent'],
     );
     user.last_login = loginTime;
+    if (reactivate) this.reactivate(user);
     await this.userRepository.save(user);
 
     this.logger.debug(`user: '${user.email}' logged in via OTC, generating tokens...`);
@@ -1077,6 +1115,8 @@ export class AuthService {
       }
 
       user.is_active = isActive ? 1 : 0;
+      // Switched off by an admin: signing in must not switch it back on.
+      user.suspended_at = isActive ? null : new Date();
       user.updated_at = new Date();
       return await this.userRepository.save(user);
     } catch (error) {
@@ -1118,6 +1158,7 @@ export class AuthService {
 
     const current = await this.accountRoles.rolesOf(userId);
     if (current.includes(AccountRole.MEMBER)) return { roles: current, tempGuid: user.temp_guid ?? null };
+    assertCleanText({ 'your name': [dto.firstName, dto.lastName] });
 
     user.gender = dto.gender as any;
     if (dto.firstName?.trim()) user.first_name = dto.firstName.trim();

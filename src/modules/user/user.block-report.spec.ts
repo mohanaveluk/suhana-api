@@ -82,6 +82,16 @@ describe('UserService — report', () => {
     expect(reportRepo.save).toHaveBeenCalledWith({ reportedByUserId: 'second', reportedUserId: 'them', reason: 'Fake profile' });
   });
 
+  it('tells the moderator about a new report, without personal details, and only once', async () => {
+    const { userRepo, blockRepo, reportRepo } = setup();
+    const events: any = { emit: jest.fn() };
+    const service = new UserService({} as any, userRepo, {} as any, blockRepo, reportRepo, {} as any, events);
+    await service.reportUser('second', 'them', 'Fake profile');
+    reportRepo.findOne.mockResolvedValue({ id: 'r1' });
+    await service.reportUser('second', 'them', 'Fake profile');
+    expect(events.emit.mock.calls).toEqual([['member.reported']]);
+  });
+
   it('the same reporter cannot report the same member twice', async () => {
     const { service, reportRepo } = setup({ report: { id: 'r1' } });
     await expect(service.reportUser('me', 'them', 'Again')).resolves.toMatchObject({ status: 'error' });

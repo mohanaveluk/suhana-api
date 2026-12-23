@@ -10,6 +10,7 @@ import { PaginatedResult } from 'src/common/dto/pagination.dto';
 import { AuditEmitter } from '../../audit/audit.emitter';
 import { AuditEventType } from '../../audit/enums/audit-event-type.enum';
 import { AuditEntityType } from '../../audit/enums/audit-entity-type.enum';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 @Injectable()
 export class SuccessStoriesService {
@@ -20,6 +21,7 @@ export class SuccessStoriesService {
 
   // BR8: success stories require admin approval → created as PENDING.
   async create(userId: string, dto: CreateSuccessStoryDto): Promise<SuccessStory> {
+    assertCleanText({ 'your story': [dto.title, dto.story, dto.groomName, dto.brideName, dto.location] });
     const hasVerificationDocs =
       !!dto.weddingPhotoUrl || !!dto.weddingInvitationUrl || !!dto.marriageCertificateUrl;
 

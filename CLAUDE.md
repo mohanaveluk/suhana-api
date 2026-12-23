@@ -93,6 +93,8 @@ Typical layout: `x.module.ts`, `x.controller.ts`, `x.service.ts`, `entity/` (som
 | `profile-visits` | `/profile-visits` | "Recently visited" and who-viewed-me. One row per (visitor, profile); repeat visits upsert |
 | `personality` | `/personality` | Aurora Personality Assessment: 32 Likert questions, four-letter type, dimension scores, confidence, insights, pairwise compatibility. Scoring is a pure engine in `scoring/`; compatibility sits behind `PERSONALITY_COMPATIBILITY_PROVIDER` (rule-based by default). Question bank source: `seed/personality-question-bank.ts`. Exports `PersonalityService.getLatestCompletedAssessment()` for matchmaking and `getPersonalityTypes(profileIds)` (one batched query → `Map<profileId, type>`), which `ProfilesService.findAll` and `AiSearchService` use to add `personalityType` to **signed-in** search results (best-effort: a lookup failure never fails the search) |
 | `premium` | `/premium` | Plans and subscribe. Tiers: `free`, `silver`, `gold`, `platinum` |
+| `account-erasure` | `/admin/account-erasure` | Daily job that permanently erases accounts deleted more than 30 days ago: files, then every row in `erasure-plan.ts`. **Off unless `ACCOUNT_ERASURE_ENABLED=true`.** The routes only show an overview and a dry run. **A new table must be added to `erasure-plan.ts`** (a test fails otherwise) |
+| `member-reports` | `/admin/member-reports` | Admins dismiss a report, or warn, suspend or remove the member. Emails the moderator about new reports |
 | `match-fixed` | `/profile/match-fixed`, `/match-fixed/public`, `/match-fixed/admin` | Members report a fixed match, partner verifies, admin approves → public success stories |
 | `testimonials` | `/reviews`, `/success-stories` | Reviews with likes/replies/reports, sentiment analysis (pluggable `SENTIMENT_PROVIDER`, lexicon by default), admin moderation |
 | `feedback` | `/feedback` | App and profile feedback with approve/reject/resolve/reply workflow |
@@ -214,7 +216,9 @@ Every query is recorded in `search_history` for the admin analytics.
 7. **Premium gating**: check `UserSubscription` (`status: 'active'`, tier in a `Set`, `endDate` not passed), as in `MatchesService.getAIMatchesByUsers`.
 8. **Side effects** (audit, cache invalidation, notifications): emit events rather than calling across modules directly. Wrap listeners in try/catch, because a failure must never fail the original request.
 9. **Pluggable providers**: put external or AI dependencies behind an interface plus a `Symbol` injection token.
-10. **Tests**: put `*.spec.ts` next to the code and use `@nestjs/testing` with mocked repositories (see `audit-log.service.spec.ts`, `search-intent-parser.service.spec.ts`).
+10. **Text members write**: call `assertCleanText` (`src/shared/moderation/text-filter.ts`) before saving anything others can read. It answers 400 with code `OFFENSIVE_TEXT`. Never filter reports to the team.
+11. **Account states** (`account-state.util.ts`): `is_active = 0` alone means the member deactivated it, and signing in switches it back on. `suspended_at` means an admin did, and only an admin lifts it. `is_deleted` with `deleted_at` starts the retention period.
+12. **Tests**: put `*.spec.ts` next to the code and use `@nestjs/testing` with mocked repositories (see `audit-log.service.spec.ts`, `search-intent-parser.service.spec.ts`).
 
 ## Environment Variables
 
@@ -231,6 +235,9 @@ HOROSCOPE_AI_PROVIDER                  # claude | gemini | chatgpt (default clau
 HOROSCOPE_CLAUDE_MODEL, HOROSCOPE_GEMINI_MODEL, HOROSCOPE_OPENAI_MODEL  # Optional model overrides for that report
 SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, SMTP_FROM, ADMIN_EMAIL, CC_EMAIL
 GCP_BUCKET (+ GOOGLE_CLOUD_* for StorageService)
+ACCOUNT_ERASURE_ENABLED                # Exactly "true" switches permanent erasure on. Never in development: dev and production can share a bucket
+ACCOUNT_RETENTION_DAYS, ACCOUNT_ERASURE_BATCH  # Optional, 30 and 20. The website and app also state 30 days
+MODERATION_EMAIL                       # Optional, new-report alerts; falls back to ADMIN_EMAIL
 FRONTEND_URL                           # Links in emails (share profile, verify, reset)
 ENCRYPTION_KEY, ENCRYPTION_SECRET_KEY
 REDIS_HOST, REDIS_PORT, REDIS_PASSWORD # Optional — search cache

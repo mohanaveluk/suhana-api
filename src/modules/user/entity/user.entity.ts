@@ -91,6 +91,14 @@ export class User {
   @Column({ default: false, name: 'is_deleted' })
   is_deleted: boolean;
 
+  /** When the account was deleted; the retention period (AccountErasureService) counts from here. */
+  @Column({ type: 'datetime', nullable: true, default: null })
+  deleted_at: Date | null;
+
+  /** Set while an admin has suspended the account. Signing in never lifts it. */
+  @Column({ type: 'datetime', nullable: true, default: null })
+  suspended_at: Date | null;
+
   @Column({ nullable: true })
   last_login: Date;
 

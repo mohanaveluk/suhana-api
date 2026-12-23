@@ -29,6 +29,7 @@ import { CloudStorageService } from 'src/common/services/cloud-storage.service';
 import { PasswordResetToken } from './entity/password-reset-token.entity';
 import { LoginOtc } from './entity/login-otc.entity';
 import { Profile } from '../user/entity';
+import { AuditModule } from '../audit/audit.module';
 
 dotenv.config();
 
@@ -49,6 +50,7 @@ dotenv.config();
       LogModule,
       EmailModule,
       PremiumModule,
+      AuditModule,
       OtpModule,
     // JwtModule.registerAsync({
     //   imports: [ConfigModule],

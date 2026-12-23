@@ -12,6 +12,7 @@ import { DiscoverySearchService } from './discovery-search.service';
 import { AuditEmitter } from '../../audit/audit.emitter';
 import { AuditEventType } from '../../audit/enums/audit-event-type.enum';
 import { AuditEntityType } from '../../audit/enums/audit-entity-type.enum';
+import { assertCleanText } from 'src/shared/moderation/text-filter';
 
 export interface AdminReviewDto extends DiscoveryReviewDto {
   providerId: string;
@@ -91,6 +92,7 @@ export class DiscoveryReviewsService {
   }
 
   async create(providerId: string, userId: string, dto: CreateDiscoveryReviewDto): Promise<DiscoveryReviewDto> {
+    assertCleanText({ 'your review': [dto.title, dto.comment] });
     const provider = await this.search.findVisibleProvider(providerId);
     if (provider.userId && provider.userId === userId) {
       throw new ConflictException('You cannot review your own listing.');

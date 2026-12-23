@@ -46,6 +46,8 @@ import { PersonalityModule } from './modules/personality/personality.module';
 import { DiscoveryModule } from './modules/discovery/discovery.module';
 import { AccountRolesModule } from './modules/account-roles/account-roles.module';
 import { HoroscopeModule } from './modules/horoscope/horoscope.module';
+import { AccountErasureModule } from './modules/account-erasure/account-erasure.module';
+import { MemberReportsModule } from './modules/member-reports/member-reports.module';
 
 const envFilePath = process.env.NODE_ENV === 'production'
   ? '.env'
@@ -101,6 +103,8 @@ const envFilePath = process.env.NODE_ENV === 'production'
     PersonalityModule,
     DiscoveryModule,
     HoroscopeModule, // Added HoroscopeModule to the imports
+    AccountErasureModule,
+    MemberReportsModule,
   ],
   controllers: [AppController],
   providers: [
