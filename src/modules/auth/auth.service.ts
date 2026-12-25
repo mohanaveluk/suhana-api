@@ -446,7 +446,7 @@ export class AuthService {
 
     if (await this.otcResendLimitReached(this.loginOtcRepo, email)) {
       this.logger.warn(`Login OTC resend limit reached for user ${user.id}`);
-      return { message: genericMessage };
+      return { message: 'You’ve reached the maximum number of attempts. Please try again later.' };
     }
 
     // Invalidate previously-issued, still-unused codes (kept, expired, so resends can be counted)

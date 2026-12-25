@@ -444,6 +444,12 @@ export const buildOtpEmailHtml = (otp: string, firstName: string, expiresInMinut
     const heartIconSrc  = "https://storage.googleapis.com/inv-images/home/fav-flrnd.png"; //getHeartIconBase64();
     const username = firstName?.toLocaleLowerCase() === "unknown" ? "User": firstName;
 
+  const otpPlainCell = `<td style="width:52px;height:64px;
+                   background:${C.roseGoldLighter};border:1px solid ${C.roseGoldLight};
+                   border-radius:12px;text-align:center;vertical-align:middle;
+                   font-size:30px;font-weight:800;color:${C.maroon};
+                   font-family:'Courier New',Courier,monospace;padding: 1px 18px 0px 18px;">${otp}</td>`;
+
     const otpCells = otp
       .split('')
       .map(
@@ -519,7 +525,7 @@ export const buildOtpEmailHtml = (otp: string, firstName: string, expiresInMinut
                     </p>
                     <table cellpadding="0" cellspacing="0" border="0"
                           style="margin:0 auto 16px;">
-                      <tr>${otpCells}</tr>
+                      <tr>${otpPlainCell}</tr>
                     </table>
                     <p style="margin:0;font-size:12px;color:#6b5557;font-family:Arial,Helvetica,sans-serif;">
                       Enter this code exactly as shown
